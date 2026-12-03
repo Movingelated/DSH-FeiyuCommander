@@ -1040,7 +1040,12 @@ export function parseState(text, opts = {}) {
           '跨机广播这条路不通：Command_PlayerBroadcastMessage 调用会返回成功，' +
           '但 GE_BroadcastMessage 事件从不对模组派发（六事件对照实测，只有它恒为 0）。' +
           '所以从这个会话指挥不到它 —— 只能在【托管它的那台机器】上跑 DSH，' +
-          '或者改大厅配置让这个 AI 落到本机（托管规则未系统测过）。'
+          '或者改大厅配置让这个 AI 落到本机。\n' +
+          '【已测的托管规则（2026-12-03，三局真机对照）】\n' +
+          '  · 只有一个 AI + 本机是房主（role=authority） ⇒ aip=ok，能指挥\n' +
+          '  · 只有一个 AI + 本机是客户端（role=client）  ⇒ aip=NOT-LOCAL，碰不到\n' +
+          '  · 多个 AI：被分散，只有模组锚点那个是本机的\n' +
+          '  ⇒ 想被指挥：【本机当房主 + 大厅只放一个 AI】。'
         )
       }
       return '本机无法指挥这个 AI（详见 aip= 与 sync= 两行）。'

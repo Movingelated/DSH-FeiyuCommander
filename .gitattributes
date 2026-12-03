@@ -1,0 +1,3 @@
+﻿# 统一行尾为 LF，避免编辑器/脚本把整个文件从 LF 改成 CRLF（diff 会变成几千行噪声）。
+# 2026-12-03: SKILL.md 曾被一次脚本编辑从 LF 改成 CRLF，造成 850 行无意义 diff。
+* text=auto eol=lf

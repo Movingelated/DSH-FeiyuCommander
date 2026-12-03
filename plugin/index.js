@@ -1249,20 +1249,50 @@ export function deriveSituations(st, playerIndex) {
 
 // ------------------------------------------------------------------ 战法库
 /**
- * 读战法库。接受两种形状：
+ * 读战法库，并把「库是空的」和「库读坏了」**分开报告**。
+ *
+ * 接受两种形状：
  *   { "lessons": [ { "lesson": "..." }, ... ] }
  *   [ "战法一", { "lesson": "战法二" }, ... ]
- * 文件不存在或坏掉都返回空数组 —— 战法库为空不是错误，只是这一局按常识打。
+ *
+ * 返回 { lessons, error }：
+ *   error === null 且 lessons 为空 → 文件不存在（ENOENT）：这个人还没攒过战法，正常
+ *   error !== null                → 文件在，但读/解析坏了：调用方必须把它说出来
+ *
+ * ★ 2026-12-03: 以前 catch 一律 `return []`，于是「文档里多了一个尾逗号」和「从没攒过
+ * 战法」在下游是同一个结论 —— 指挥官被告知「按常识打」，而真相是库被改坏了、该去修。
+ * 代价是调用方要多看一个字段，换来「坏掉」不再被静默。
  */
-export async function loadDoctrineLib(file) {
+export async function readDoctrineLib(file) {
+  let raw
   try {
-    const raw = await readFile(file, 'utf8')
+    raw = await readFile(file, 'utf8')
+  } catch (e) {
+    // ENOENT = 还没攒过战法。空库是正常状态，不是故障。
+    if (e && e.code === 'ENOENT') return { lessons: [], error: null }
+    // 其余（权限 / 被占用 / 磁盘）都是真故障，必须与「为空」分开报。
+    return { lessons: [], error: `战法库读取失败：${String(e?.message ?? e)}` }
+  }
+  try {
     // 容得下 UTF-8 BOM：玩家用记事本 / PowerShell 的 Set-Content -Encoding UTF8
     // 保存过战法库，文件头就会多一个 \uFEFF，JSON.parse 直接抛，整库读成空。
     // 这类"我明明写了十条却一条都不生效"的故障极难自查，所以在这里兜住。
-    const j = JSON.parse(raw.replace(/^\uFEFF/, ''))
-    const arr = Array.isArray(j) ? j : Array.isArray(j?.lessons) ? j.lessons : []
-    return arr
+    let j
+    try {
+      j = JSON.parse(raw.replace(/^\uFEFF/, ''))
+    } catch (e) {
+      return { lessons: [], error: `战法库读取失败：JSON 解析失败（${String(e?.message ?? e)}）` }
+    }
+    const arr = Array.isArray(j) ? j : Array.isArray(j?.lessons) ? j.lessons : null
+    // 解析得动却没有战法数组（例如被改成 {"lessons": null}）同样是坏掉 ——
+    // 当成空库，又和「没写过」混成一个结论了。
+    if (arr === null) {
+      return {
+        lessons: [],
+        error: '战法库读取失败：形状不对 —— JSON 能解析，但既不是战法数组、也没有 lessons 数组',
+      }
+    }
+    const lessons = arr
       .map((it, i) => {
         if (typeof it === 'string') {
           return { lesson: it.replace(/\s+/g, ' ').trim(), tags: {}, id: '#' + i, confidence: 'medium', seq: i }
@@ -1289,9 +1319,17 @@ export async function loadDoctrineLib(file) {
         }
       })
       .filter((x) => x.lesson)
-  } catch {
-    return []
+    return { lessons, error: null }
+  } catch (e) {
+    // 这里只剩「条目形状怪到 map 都要抛」的情况；不能悄悄当成空库。
+    return { lessons: [], error: `战法库读取失败：${String(e?.message ?? e)}` }
   }
+}
+
+/** 只要条目（旧接口）：读失败与空库都给空数组，要区分两者的调用方用 readDoctrineLib。 */
+export async function loadDoctrineLib(file) {
+  const { lessons } = await readDoctrineLib(file)
+  return lessons
 }
 
 /**
@@ -1414,7 +1452,16 @@ export function buildBattleScript(playerIndex, doctrine) {
     'const PLABEL = PS.map((n) => "p" + n).join("/");',
     'const D = ' + JSON.stringify(doctrine) + ';',
     'const A = args || {};',
-    'let over = "unknown", lastTick = -1, stall = 0, rounds = 0;',
+    // ★ 2026-12-03: 原来的上界只有 `rounds`，而它只在「仲裁真的拍板」时才 +1（见
+    // arbiterChain 的 `rounds++`）。war 席连续抛错、或只回空串时 `latest.war` 恒为 null，
+    // 仲裁链就一直走 else 空转分支 ⇒ `rounds` 永远是 0 ⇒ 四个 while 一个都不退出，
+    // 无人值守时会无限调用 agent()。
+    // 代价：多一本每席计次 `tries`，每席拿自己的次数兜底。正常局（会报 matchOver 的）
+    // 里仍然只有 `rounds < maxRounds` 起作用，maxRounds 的语义不变；`tries` 只在
+    // 某一席坏掉、或者对局永远不报结束时才成为上界。
+    'let over = "unknown", lastTick = -1, stall = 0, rounds = 0, badWar = 0, stopReason = null;',
+    'const tries = { war: 0, dev: 0, audit: 0, arbiter: 0, idle: 0 };',
+    'const roundCap = () => A.maxRounds || 900;',
     'const latest = { war: null, dev: null, audit: null };',
     '',
     'function tryParse(s) {',
@@ -1490,7 +1537,10 @@ export function buildBattleScript(playerIndex, doctrine) {
     '}',
     '',
     'async function seat(nm, promptFn) {',
-    '  while (over === "unknown" && rounds < (A.maxRounds || 900)) {',
+    // ★ 2026-12-03: 每席自己的调用次数也当上界。原来看的 `rounds` 是仲裁拍板次数，
+    // 席位故障时它根本不涨（见文件开头那段），于是这一席会一直重试下去。
+    '  while (over === "unknown" && rounds < roundCap() && tries[nm] < roundCap()) {',
+    '    tries[nm]++;',
     '    let r = null;',
     '    try { r = await agent(promptFn(A.statePath), { label: A.matchId + "-" + nm, phase: nm }); }',
     '    catch (e) { log(nm + " err: " + e); }',
@@ -1498,9 +1548,9 @@ export function buildBattleScript(playerIndex, doctrine) {
     '      latest[nm] = r;',
     '      const s = tryParse(r);',
     '      if (s) {',
-    '        if (s.matchOver && s.matchOver !== "unknown") { over = s.matchOver; log(nm + ": matchOver=" + s.matchOver); }',
+    '        if (s.matchOver && s.matchOver !== "unknown") { over = s.matchOver; stopReason = nm + " 报 matchOver=" + s.matchOver; log(nm + ": matchOver=" + s.matchOver); }',
     '        if (typeof s.tick === "number") {',
-    '          if (s.tick === lastTick) { stall++; if (stall >= 12) { over = "stalled"; log("tick 连续 12 轮不动，判定中断"); } }',
+    '          if (s.tick === lastTick) { stall++; if (stall >= 12) { over = "stalled"; stopReason = "tick 连续 12 轮停在 " + s.tick + "，判定中断"; log("tick 连续 12 轮不动，判定中断"); } }',
     '          else { stall = 0; lastTick = s.tick; }',
     '        }',
     '      }',
@@ -1510,22 +1560,43 @@ export function buildBattleScript(playerIndex, doctrine) {
     '',
     'async function arbiterChain() {',
     '  let lastSig = "";',
-    '  while (over === "unknown" && rounds < (A.maxRounds || 900)) {',
+    // ★ 2026-12-03: 空转分支也要计次，否则 war 席不交提案时这条链和三个 seat 一起
+    // 空转到天荒地老（`rounds` 只在拍板时涨）。`badWar` 再往前一步：war 席交不出
+    // **可解析的**提案（抛错 / 空串 / 非 JSON 都算），那不是「对局还在打」，是席位
+    // 坏了 —— 几分钟内就说清楚，不要等 maxRounds 才收尾（每拍空转 10 秒，900 拍
+    // 是 2.5 小时）。只在 idle 分支计数：提案每次都在变说明席位活着，那时 `rounds`
+    // 自己在涨，不缺这个兜底。阈值的代价：给得太大等于没有，给得太小会误杀一个只是
+    // 开局慢的席位，24 拍 ≈ 4 分钟。
+    '  while (over === "unknown" && rounds < roundCap() && tries.arbiter < roundCap()) {',
+    '    tries.arbiter++;',
     '    const sig = decisionSig(latest.war) + "|" + decisionSig(latest.dev) + "|" + decisionSig(latest.audit);',
     '    if (latest.war && sig !== lastSig) {',
     '      lastSig = sig; rounds++;',
     '      try { await agent(arbiterPrompt(A.statePath, A.strategyPath), { label: A.matchId + "-arbiter", phase: "arbiter" }); }',
     '      catch (e) { log("arbiter err: " + e); }',
     '    } else {',
+    '      tries.idle++;',
     '      try { await agent("调用 wait_agent(timeout_ms=10000) 一次，然后只回 ok", { label: A.matchId + "-idle" }); } catch (e) {}',
+    '      const warOk = !!latest.war && tryParse(latest.war) !== null;',
+    '      if (!warOk && ++badWar >= (A.warSeatDeadAfterRounds || 24)) {',
+    '        over = "stalled";',
+    '        stopReason = "war 席调用 " + tries.war + " 次、仲裁空转 " + tries.idle + " 次，始终没交出可解析的提案 —— 按席位故障收尾，不是对局结束";',
+    '        log(stopReason);',
+    '      }',
     '    }',
     '  }',
+    // 链自己撞上界时（而不是被某个席位判了 matchOver），result 不能还是 "unknown" ——
+    // 那恰好就是「正常结束」和「用完预算」看起来一样的老毛病。
+    '  if (over === "unknown") { over = "exhausted"; stopReason = "maxRounds=" + roundCap() + " 用尽（拍板 " + rounds + " 次 / 迭代 " + tries.arbiter + " 次）"; log(stopReason); }',
     '}',
     '',
     'phase("战斗");',
     'log("match=" + A.matchId + " players=" + PLABEL);',
     'await Promise.all([ seat("war", warPrompt), seat("dev", devPrompt), seat("audit", auditPrompt), arbiterChain() ]);',
-    'return { matchId: A.matchId, result: over, lastTick, arbiterRounds: rounds };',
+    // ★ 2026-12-03: 调用方要能看出「哪个席位跑了几轮」。原来只回 arbiterRounds，
+    // 席位坏掉时它恒为 0、result 恒为 unknown，跟「正常结束」看不出区别。
+    // `seatCalls.idle` 是仲裁空转次数，不是席位。
+    'return { matchId: A.matchId, result: over, stopReason, lastTick, arbiterRounds: rounds, seatCalls: tries };',
   ].join('\n')
 }
 
@@ -1672,31 +1743,49 @@ export function apply(ctx, config) {
   //
   // 内容没变就不写（和滚动镜像比对），避免每局刷一份一模一样的快照。
   const HISTORY_KEEP = 20
+  /**
+   * 写一份改前的备份，并**如实回报做成了没有**。
+   *
+   * 返回 { ok, rollingOk, unchanged, rolling, history, error }：
+   *   ok=true                  → 滚动镜像（+ history 快照）都就绪，或者内容没变、镜像里已经是它
+   *   ok=true, unchanged=true  → 内容与镜像相同，没有重写；此时镜像内容 = 当前状态，仍然可回滚
+   *   ok=false, rollingOk=true → 镜像写进去了，history 快照失败（可回滚，但没有按时间留档）
+   *   ok=false, rollingOk=false→ 镜像都没写进去，这一份「改前状态」已经不存在
+   *
+   * ★ 2026-12-03: 以前把异常整个吞掉、也不返回成功与否，于是「恢复前那份也备份了」这句话
+   * 完全没人验证 —— 磁盘满 / 目录只读时备份根本没落盘，note 照样那么写，使用者以为恢复
+   * 可逆，真反悔时发现备份是旧的或不在。失败必须能被调用方读到，再由它决定怎么措辞。
+   */
   const backupDoctrineLib = async (preContent) => {
+    const libPath = doctrineLibOf()
+    const dir = path.dirname(libPath)
+    const base = path.basename(libPath).replace(/\.json$/i, '')
+    const rolling = path.join(dir, base + '.backup.json')
+    let rollingOk = false
     try {
-      const libPath = doctrineLibOf()
-      const dir = path.dirname(libPath)
-      const base = path.basename(libPath).replace(/\.json$/i, '')
-      const rolling = path.join(dir, base + '.backup.json')
       let prev = null
       try {
         prev = await readFile(rolling, 'utf8')
       } catch {
         prev = null
       }
-      if (prev === preContent) return
+      if (prev === preContent) return { ok: true, unchanged: true, rollingOk: true, rolling, history: null, error: null }
       await writeFile(rolling, preContent, 'utf8')
+      rollingOk = true
       const hdir = path.join(dir, base + '.history')
       await mkdir(hdir, { recursive: true }).catch(() => {})
       const stamp = new Date().toISOString().replace(/[-:T]/g, '').slice(0, 14)
-      await writeFile(path.join(hdir, stamp + '.json'), preContent, 'utf8')
+      const snap = path.join(hdir, stamp + '.json')
+      await writeFile(snap, preContent, 'utf8')
       const files = (await readdir(hdir).catch(() => [])).filter((f) => /\.json$/i.test(f)).sort()
       while (files.length > HISTORY_KEEP) {
         const victim = files.shift()
         await unlink(path.join(hdir, victim)).catch(() => {})
       }
-    } catch {
-      /* 备份是保险，绝不能因为它失败而让主流程失败 */
+      return { ok: true, unchanged: false, rollingOk, rolling, history: snap, error: null }
+    } catch (e) {
+      /* 备份是保险，绝不能因为它失败而让主流程失败 —— 但失败这件事要交回给调用方 */
+      return { ok: false, unchanged: false, rollingOk, rolling, history: null, error: String(e?.message ?? e) }
     }
   }
 
@@ -1765,11 +1854,31 @@ export function apply(ctx, config) {
           type: 'string',
           description: '覆盖 state.txt 路径。默认用配置里的游戏目录。',
         },
+        // ★ 2026-12-03: `parseState` 的 `opts.playerIndex` 从来没被任何一个调用点传过
+        // （7 处全空），于是它永远只用 `relation=ours` 那一行 —— 模组的**锚点 AI**
+        // （AI_DeterministicLocal；人类是 ally-human / enemy-human，永远轮不到 ours）。
+        // 代价：调用方没法要「另一个玩家」的视角 —— 指挥的不是锚点那个 AI 时，这边按
+        // 锚点算、feiyu_mission 按 players[0] 算，同一份 state 得出两套情境
+        // （start_res_high / mil_zero / resource_hoarding 全挂在它上面）。
+        // 只加**可选**入参：不传就还是旧口径，改默认值会打破别人的调用。
+        player: {
+          type: 'number',
+          description:
+            '要按谁的视角算（可选，引擎玩家编号 1-8，取自本工具返回的 players 列表）。' +
+            '不传时按 state.txt 里 relation=ours 的那个玩家算 —— 那是模组的锚点 AI（本机托管、被指挥的那个），人类在文件里是 ally-human / enemy-human；' +
+            '指挥的不是锚点 AI、或者想看人类盟友的资源档，就传它。' +
+            '影响情境推导（起手资源档位 start_res_high、mil_zero、no_army_despite_ranged、resource_hoarding 等）—— 不同玩家的开局资源不同，档位会跟着变。' +
+            '⚠️ 起手资源每局只记「第一次读到的那一份」（START_RES 是本模块的单例）：传 player 只改这一次的读法 —— 若这恰好是本局第一次读，记下的就是那个玩家的起手值，之后 feiyu_mission 也沿用它。',
+        },
       },
       async execute(args, exec) {
         remember(exec)
         const p = args.statePath || path.join(gameDirOf(), 'state.txt')
-        const state = parseState(await readFile(p, 'utf8'))
+        // ★ 2026-12-03: 只有把 player 传进去，parseState 才会用「你指定的那个玩家」
+        // 记起手资源（它自己只会退回 relation=ours，也就是锚点 AI）。不传时是 undefined
+        // ⇒ Number.isFinite 为假 ⇒ 与旧行为逐字一致。
+        const viewPlayer = Number.isFinite(Number(args.player)) ? Number(args.player) : undefined
+        const state = parseState(await readFile(p, 'utf8'), { playerIndex: viewPlayer })
         const wt = wakeTargets()
 
         // 诊断：workflowEngine 挂在 agent 预设作用域，Host 插件的 ctx 可能看不到它。
@@ -1816,7 +1925,19 @@ export function apply(ctx, config) {
           _diag: diag,
           ...state,
           // 当前战况推出的情境标签：调用方可以直接拿其中任一条去查 feiyu_doctrine。
-          situations: deriveSituations(state),
+          // ★ 2026-12-03: 必须和上面 parseState 用同一个视角 —— 否则起手资源按传进来的
+          // 那个玩家记、时代/兵数按 relation=ours 的锚点 AI 读，两条推导来自不同玩家。
+          // viewPlayer 为空时两边都退回 ours，与旧版一致。
+          situations: deriveSituations(state, viewPlayer),
+          // 这份 situations 到底是谁的：传了 player 但它不在这份 state 里时，parseState
+          // 与 deriveSituations 都会静默退回 relation=ours —— 显式写出来，省得人对着
+          // 「我明明传了 p3」猜。null = 连 ours 都没有。
+          situationsPlayer:
+            (viewPlayer !== undefined && state.players.some((x) => x.player === viewPlayer)
+              ? viewPlayer
+              : state.ours
+                ? state.ours.player
+                : null),
           // 每玩家的编队注册表（id + 短蓝图）：人工排查 / 日志对照用。
           // 模组按 id 记编队，没有「全部军队」这种写法。
           unitsByPlayer: state.unitsByPlayer || {},
@@ -1982,7 +2103,9 @@ export function apply(ctx, config) {
         // doctrine.json 要记下「这一局当时是什么局势」，那是复盘时最缺的一半。
         let doctrineSituation = deriveSituations(st, players[0])
         if (!doctrine) {
-          const lessons = await loadDoctrineLib(doctrineLibOf())
+          // 用 readDoctrineLib：要区分「库是空的」和「库读坏了」—— 后者必须说出来。
+          const lib = await readDoctrineLib(doctrineLibOf())
+          const lessons = lib.lessons
           // 本局上下文：受控 AI 的文明、时代、当前警报
           const ours = st.players.find((x) => x.player === players[0]) || st.ours || null
           const phase = ours && Number(ours.age) >= 4 ? 'late' : ours && Number(ours.age) >= 2 ? 'feudal' : 'opening'
@@ -2000,7 +2123,14 @@ export function apply(ctx, config) {
           // 理由：现在有 feiyu_doctrine 可以**随时**按当前战况重查（默认 8 条、上限 20），
           // 开局注入的这批不需要覆盖所有可能 —— 覆盖多了反而摊薄参谋的注意力，
           // 而一局 45 分钟，开局那批到中后期本来就未必还对。真正该做的是打的过程中查。
-          doctrine = renderDoctrine(lessons, 6000, { ctx, maxLessons: 12 })
+          // ★ 2026-12-03: 库坏掉时不能渲染成「战法库为空：按基本常识打」—— 那会让
+          // 指挥官以为这个人没攒过战法，于是照着常识打完整局，而真相是库被改坏、
+          // 该先去修；本局结束再往坏库上写，损失还会翻一倍。
+          doctrine = lib.error
+            ? `（${lib.error} —— 这一局只能按基本常识打。` +
+              `**先把 ${doctrineLibOf()} 修好**（多半是 JSON 坏了：尾逗号 / 引号 / 编码），` +
+              `否则本局结束提炼出来的战法也写不进去。）`
+            : renderDoctrine(lessons, 6000, { ctx, maxLessons: 12 })
           const chosen = lessons.length ? selectDoctrine(lessons, ctx).slice(0, 12) : []
           doctrinePicked = chosen.map((x) => `${x.id}(${x.score.toFixed(1)})`)
           // 给被选中的条目记一笔 hits。
@@ -2037,9 +2167,11 @@ export function apply(ctx, config) {
           } catch {
             /* 计数是锦上添花，不能拖累开局 */
           }
-          doctrineSource = lessons.length
-            ? `战法库检索（库 ${lessons.length} 条 → 按 ${ctx.civ || 'any'}/${phase}/${derived.join(',') || '无情境'} 选了 ${doctrinePicked.length} 条）`
-            : '战法库为空'
+          doctrineSource = lib.error
+            ? lib.error
+            : lessons.length
+              ? `战法库检索（库 ${lessons.length} 条 → 按 ${ctx.civ || 'any'}/${phase}/${derived.join(',') || '无情境'} 选了 ${doctrinePicked.length} 条）`
+              : '战法库为空（文件不存在，从没攒过战法）'
           doctrineCount = lessons.length
         }
 
@@ -2064,20 +2196,38 @@ export function apply(ctx, config) {
         // 种子只在「文件不存在」或「文件里还只是种子/已被禁用」时才写。
         // 判据：文件头第一行以 '# <matchId>: seeded by feiyu_mission' 开头 = 种子；
         // 或者 ai_intent_enable=0 = 被禁用。其余情况一律视为仲裁者的工作成果，跳过。
+        //
+        // ★ 2026-12-03: 「文件不存在」只认 ENOENT，读失败不是不存在。
+        //
+        // 这里原来只有一个 `catch { existing = null }`，而 null 同时代表两件相反的事：
+        // 文件真的没有（该播种的干净状态），和文件在、这次没读到（EBUSY / EACCES /
+        // 杀软瞬时锁文件 / 半截 IO）。后者被当成空白就整份覆盖回种子 —— 而那份文件里
+        // 正是仲裁者这一局在用的裁决。2026-11-29 那次「重跑 feiyu_mission 把 tick=24
+        // 的裁决抹回 economy、两台 AI 空转 7 拍」就是它。
+        // 取舍：读不到的时候分不清里面是不是种子，所以这一步选「什么都不写」——
+        // 少播一次种最多是这一局起步慢一拍，覆盖一次就是那一局的数据没了。
         const seeded = []
         const preserved = []
+        const unreadable = []
         for (const sp of strategyPaths) {
           let existing = null
           try {
             existing = await readFile(sp, 'utf8')
-          } catch {
-            existing = null
+          } catch (e) {
+            if (e && e.code === 'ENOENT') {
+              existing = null // 只有 ENOENT 才是「不存在」，也才是「空白」的本义
+            } else {
+              unreadable.push(sp)
+              continue // 文件在、但这次没读到：一个字节都不动
+            }
           }
           // 判据里要容得下 UTF-8 BOM：有些写入路径（Windows PowerShell 的
           // Set-Content -Encoding UTF8、部分编辑器的"带 BOM"保存）会在文件头塞一个
           // \uFEFF，那样 ^# 就匹配不上，整段判定失效。实测踩过。
           const isSeed = existing !== null && /^\uFEFF?#\s*\S+:\s*seeded by feiyu_mission/m.test(existing)
           const isDisabled = existing !== null && /^\uFEFF?ai_intent_enable=0\s*$/m.test(existing)
+          // isBlank 里的 `existing === null` 现在**只剩 ENOENT** 一种可能（见上）：
+          // 读到内容的一律走 isSeed / isDisabled / preserved 三条，不会再掉进「空白」。
           const isBlank = existing === null || existing.trim() === ''
           if (isBlank || isSeed || isDisabled) {
             await writeFile(sp, seedBase.join('\n') + '\n', 'utf8')
@@ -2097,6 +2247,15 @@ export function apply(ctx, config) {
         //
         // 这里主动收口：本次没点名的槽位一律写 enabled=0（保留文件，只是关掉），
         // 这样「自己打自己」仍然正常（两个都点名），而换局残留不会误伤。
+        // ★ 2026-12-03: 这个作用域从来没有 `warnings`。
+        //
+        // 修 P6 时直接写了 warnings.push(...)，而 ESM 严格模式下那是 ReferenceError。
+        // 结果「残留文件清理不了」从一个静默失败变成了整次 feiyu_mission
+        // 直接返回 {ok:false, error:'warnings is not defined'}。
+        //
+        // 本意是「失败要出声」，结果把整个开局打掉了 —— 比原来的静默更糟。
+        // （全文件另一处 const warnings = [] 在 3122 行，那是 feiyu_intent 的，照不到这里。）
+        const warnings = []
         const disabled = []
         for (let p = 1; p <= 8; p++) {
           if (players.includes(p)) continue
@@ -2374,11 +2533,18 @@ export function apply(ctx, config) {
         // 一局可能打 45 分钟，事后问「开局为什么这么打」时必须能查到当时注入的那批；
         // 提示词里的 doctrine 早就被后续轮次覆写了，只有文件留得住。
         // 落盘失败绝不能影响开局（战报目录可能不可写、或正被别的进程占着）。
+        // ★ 2026-12-03: 失败路径要出声，不能空 catch 静默放过。
+        //
+        // 这段从前是 try + 空 catch（落盘失败不影响任务）。问题在于事后复盘时
+        // feiyu-reports/<matchId>/doctrine.json 不在，「开局注入了哪几条、库有多少条」
+        // 这条链路就从证据里消失，而没人知道是「没写」还是「本来就没注入」。
+        // 所以：仍然不影响本局（不 throw），但至少 console.warn 一行，写明路径与错误。
+        const doctrineJsonDir = path.join(reportsDirOf(), matchId)
+        const doctrineJsonPath = path.join(doctrineJsonDir, 'doctrine.json')
         try {
-          const ddir = path.join(reportsDirOf(), matchId)
-          await mkdir(ddir, { recursive: true })
+          await mkdir(doctrineJsonDir, { recursive: true })
           await writeFile(
-            path.join(ddir, 'doctrine.json'),
+            doctrineJsonPath,
             JSON.stringify(
               {
                 matchId,
@@ -2392,8 +2558,12 @@ export function apply(ctx, config) {
             ),
             'utf8',
           )
-        } catch {
-          /* 落盘失败不影响任务 */
+        } catch (e) {
+          console.warn(
+            `[feiyu] doctrine.json 落盘失败（不影响本局）：${doctrineJsonPath} —— ` +
+              `${String(e?.message ?? e)}。复盘时查不到这局开局注入的战法，` +
+              `这一条不要当成「本来就没注入」。`,
+          )
         }
 
         return {
@@ -2406,7 +2576,19 @@ export function apply(ctx, config) {
           doctrineSource,
           doctrineCount,
           disabledSlots: disabled,
+          // ★ 2026-12-03: 这三个清单要**一起**看，才说得清这一轮播种到底动了什么。
+          //
+          // 以前只有 preserved 的计数：seeded 这个数组建了、填过，却从未出现在返回体里。
+          // 于是一局中途重跑 feiyu_mission 之后，调用方看不出哪个槽位被重新播种了 ——
+          // 「我那份裁决还在不在」只能靠回读文件猜，而覆盖一旦发生就已经晚了。
+          // 三个清单与 strategyPaths 互补：被保留的那份可以反解出来
+          // （strategyPaths − seeded − unreadable）。
+          seeded,
           preservedSlots: preserved.length,
+          // 读不到、但（非 ENOENT 意味着）**文件确实在**的那些：这一轮一个字都没写。
+          // 它们以前会被当成「空白」而覆盖回种子；现在只被跳过，并且在这里点名，
+          // 免得调用方以为「没出现在 seeded 里 = 一定是仲裁者的裁决」。
+          unreadable,
           delegationDepth,
           isMirrorMatch: st.isMirrorMatch === true,
           playbook,
@@ -2605,6 +2787,34 @@ export function apply(ctx, config) {
               } catch {
                 /* 拿不到后代就算了，至少关了它自己 */
               }
+            }
+          }
+
+          // ★ 2026-12-03: 这里原来恒 ok:true，于是一个都没关掉时（目标 agent 名只匹配到
+          // 别人的后代、或 goals.complete 全抛）lead 看到 ok:true 就以为灯全灭了，
+          // 而 agents 实际还在自转烧 token。判据只能是「有没有真的关掉」。
+          // 注意别改上面那一支：action=complete 对「我自己当前没有目标」返回 ok:true 是
+          // 正确的（灯本来就是灭的），与这里「点了别人却一个都没关掉」不是一回事。
+          // ★ 2026-12-03: 上一版刚从恒 true 改成恒 false，矫狂过头了。
+          //
+          // 「目标没有 goal」和「目标已经完成」也会落到 skipped 里，而那两种情况
+          // 灯**本来就是灭的**。把它们报成 ok:false，lead 收尾时会以为「没关成，
+          // 还得再试」，白多一轮 —— 和原来那个假绿灯是同一种毛病的反面。
+          //
+          // 判据只能看 reason：stopOne 只会产生三种，前两种是良性的。
+          const BENIGN_SKIP = new Set(['没有目标', '已经是完成状态'])
+          const hardFails = skipped.filter((s) => !BENIGN_SKIP.has(String(s.reason)))
+          if (stopped.length === 0 && hardFails.length > 0) {
+            return {
+              ok: false,
+              target: wanted,
+              sweep,
+              stopped,
+              skipped,
+              error:
+                `一个目标都没关掉（${hardFails.length} 个真失败）：` +
+                hardFails.map((s) => `${s.agent}（${s.reason}）`).join('；') +
+                `。它们的 goal 仍在，会继续自转烧 token。`,
             }
           }
 
@@ -3039,10 +3249,19 @@ export function apply(ctx, config) {
           const hasAbilities =
             args.abilities !== undefined && args.abilities !== null &&
             typeof args.abilities === 'object' && Object.keys(args.abilities).length > 0
+          // ★ 2026-12-03: targetPlan / targetLeash / targetRange 也算「给了 target」。
+          //
+          // 从前判据只看 targetKind/X/Z，只传 plan、只传 leash 时 hasTarget=false，
+          // 闸门放行，后面照样把 ai_target_plan/leash/range 写进文件 ——
+          // 「整组拒收」的承诺（见 targetKind 的 description）没做到。
+          // 而这三个键同样只在托管该 AI 的机器上生效，同样会分叉。
           const hasTarget =
             (args.targetKind !== undefined && args.targetKind !== null &&
               String(args.targetKind).trim() !== '') ||
-            args.targetX !== undefined || args.targetZ !== undefined
+            (args.targetPlan !== undefined && args.targetPlan !== null &&
+              String(args.targetPlan).trim() !== '') ||
+            args.targetX !== undefined || args.targetZ !== undefined ||
+            args.targetLeash !== undefined || args.targetRange !== undefined
 
           if (hasBuild || hasAbilities || hasTarget) {
             let mpKnown = false
@@ -3114,7 +3333,7 @@ export function apply(ctx, config) {
                 reasons.push('abilities 走 SetAbilityPriorityOverride（不复制）')
               }
               if (hasTarget && !eff.target) {
-                bad.push('target（含 targetKind=none）')
+                bad.push('target（整组：kind/x/z/plan/leash/range 任一项）')
                 reasons.push('target 走 Encounter_Create/_AddSquad/_Stop（不复制）')
               }
               if (bad.length > 0) {
@@ -3141,7 +3360,10 @@ export function apply(ctx, config) {
                   wrote: [],
                 }
               }
-              // 版本已知且允许 ⇒ 继续（v22 单机版、或将来修好 target 的版本）
+              // ★ 2026-12-03: 这里以前写「版本已知且允许 ⇒ 继续（v22 单机版、或将来修好
+              // target 的版本）」，与现状脱节 —— MP_CAPS 全 false，多人局一律拒收，
+              // 不存在「版本够老就能用」这回事。
+              // 走到这里说明 mpKnown && isMultiplayer 且三个动词都没触发 —— 即只传了 pose/gather。
             } else if (mpIncomplete) {
               // ★ 2026-12-03: 读到半截 state.txt —— 这是【最危险】的一支，不是「没开对局」。
               //
@@ -3219,6 +3441,22 @@ export function apply(ctx, config) {
             if (Math.abs(sum - 1) > 0.02) {
               errors.push(
                 `四资源之和 = ${sum.toFixed(2)}，必须 = 1.00（模组不会归一化，差多少 AI 就按多少采）。` +
+                  `已给的：${JSON.stringify(vals)}`,
+              )
+            } else if (Math.abs(sum - 1) > 1e-9) {
+              // ★ 2026-12-03: 容差窗口内也要出声。
+              //
+              // 从前只有 |sum-1| > 0.02 才报错，0.98 / 1.02 静默通过、连 warning 都没有
+              // （实测 {food:0.5, wood:0.48} 拿到 ok:true 且无任何提示，配比实打实偏 2%）。
+              // 模组不归一化，差多少就按多少采 —— 所以「在容差内」只意味着不拒绝，
+              // 不意味着没偏。这里补一条 warning，把实际和值与偏差写出来。
+              //
+              // 1e-9 而不是 > 0：IEEE-754 下 0.4+0.3+0.2+0.1 = 0.9999999999999999，
+              // 完美合法的配比也会被 > 0 命中，那种噪声不该报警。
+              const dev = sum - 1
+              warnings.push(
+                `四资源之和 = ${sum.toFixed(3)}，不是 1.00（偏差 ${dev > 0 ? '+' : ''}${dev.toFixed(3)}）。` +
+                  `在 ±0.02 容差内所以不拒绝，但模组不会归一化 —— 差多少配比就偏多少。` +
                   `已给的：${JSON.stringify(vals)}`,
               )
             }
@@ -3671,12 +3909,35 @@ export function apply(ctx, config) {
           const file = path.join(gameDirOf(), `strategy_p${p}.txt`)
           // ---- 先读现有文件：手写的那些键一个都不许丢 ----
           //
-          // 读失败 = 文件不存在（最干净的状态），不是错误：这次就是第一次写。
+          // ★ 2026-12-03: 读失败 ≠ 文件不存在，而这里以前一律 `existing = ''`，
+          // 注释还写着「最干净的状态」。对 ENOENT 那句话是对的；对其它 errno
+          // （EBUSY / EACCES / EPERM / 杀软瞬时锁文件 / 半截 IO）它是**反的**：
+          // 文件就在那儿，里面很可能有指挥官手写的 ai_stage_* 时间线与节拍三键，
+          // 而 '' 会让 preservedIntentLines 返回 []，于是整份文件按新 body 重写 ——
+          // 「手写的时间线不许丢」这条规则，正好在它唯一有意义的那一次被绕过。
+          // 返回体还是一片 ok:true / preserved:[]，跟「文件里本来就没有外来行」
+          // 一模一样，调用方无从分辨自己被删了什么。
+          //
+          // 所以：只有 ENOENT 才当「第一次写」；其它 errno 这一次**一个字节都不写**
+          // （连 dryRun 的预览也不给），报错让调用方重试。代价是这一拍命令没生效，
+          // 而覆写一次的代价是用户手写的时间线永久消失 —— 选前者。
           let existing = ''
+          let existingWasRead = false
           try {
             existing = await readFile(file, 'utf8')
-          } catch {
-            existing = ''
+            existingWasRead = true
+          } catch (e) {
+            if (e && e.code === 'ENOENT') {
+              existing = '' // 真的不存在：这次就是第一次写，没有任何东西可丢
+            } else {
+              errors.push(
+                `读不到 strategy_p${p}.txt（${String(e?.message ?? e)}）—— 文件在，但这次没读到。` +
+                  `**这一次没有写它**：读不到就分不清哪些行是你手写的，按新内容覆写等于` +
+                  `静默删掉你的 ai_stage_* 时间线和节拍三键。` +
+                  `请重试（瞬时 IO / 杀软锁文件通常一拍就好）；若一直失败，先手动备份再动它。`,
+              )
+              continue // 这个玩家一个字节都不写，继续下一个
+            }
           }
           const kept = preservedIntentLines(existing, { knownKeys: keyKnownForKeep })
           const extra = kept.map((x) => x.line)
@@ -3690,6 +3951,12 @@ export function apply(ctx, config) {
             file,
             bytes: Buffer.byteLength(text, 'utf8'),
             text,
+            // ★ 2026-12-03: 这一份的旧内容究竟读到没有 —— 就是为了消掉
+            // 「preserved:[] 到底是没东西可留、还是根本没读到」这个歧义。
+            // true = 读到了，preservedKeys 是对着真实旧文件算出来的；
+            // false = 文件本来不存在（ENOENT），preserved 为空是真的没有东西可丢。
+            // 「文件在但没读到」走不到这里：那种情况上面已经报错 + continue，一个字没写。
+            existingWasRead,
             // 让调用方一眼看见「你手写的还在」—— 键名清单 + 注释/其它行数。
             preservedKeys: keptKeys,
             preservedCommentLines: keptComments,
@@ -3722,6 +3989,15 @@ export function apply(ctx, config) {
           wrote,
           // 被原样保留（不是本工具写的）的键名。手写的时间线 / 节拍键就靠这一行确认。
           preserved: preservedKeys,
+          // ★ 2026-12-03: 把 `preserved: []` 的歧义消掉。
+          //
+          // 只有这个字段为 true，preserved 才是「对着真实旧文件算出来的」：
+          //   · ok:true  + existingWasRead:true  → 旧文件读到了，preserved 空 = 里面确实没有外来行
+          //   · ok:true  + existingWasRead:false → 这些文件是**新建**的（ENOENT），没东西可丢
+          //   · ok:false                         → 有文件读不到，那几份**一个字都没写**（见 errors）
+          // 以前第三种会和第二种一样表现成 ok:true / preserved:[]，调用方看不出自己被删了什么。
+          // 逐份的真相在 wrote[].existingWasRead 里；这里给的是整体口径（全部读到才为 true）。
+          existingWasRead: wrote.length > 0 && wrote.every((w) => w.existingWasRead === true),
           warnings,
           errors,
           // 提前量的完整推导记录（不给 leadSeconds 时这个字段不出现）。
@@ -3741,6 +4017,11 @@ export function apply(ctx, config) {
                 `\n⚠️ 反过来仍然成立：白名单里的扁平键（ai_pose / ai_gather_* / ai_target_* …）` +
                 `**本次没传的会被清掉**（模组按整份文件重建意图表，缺的键回落到出厂值）。` +
                 `要保住某个扁平键，就在这次调用里把它一起传进来。`
+              : '') +
+            // 新建文件也要说出来：否则 preserved:[] 看着像「什么都没保住」。
+            (errors.length === 0 && wrote.length > 0 && wrote.every((w) => w.existingWasRead === false)
+              ? `\n说明：这份意图文件这次是**新建**的（existingWasRead=false）——` +
+                `preserved 为空是「本来就没有东西可留」，不是被抹掉了。`
               : ''),
         }
       },
@@ -3946,15 +4227,29 @@ export function apply(ctx, config) {
               note: 'dryRun=true，没有真的覆盖。要真恢复传 dryRun:false。',
             }
           }
-          // 覆盖前先把当前状态也备份一次
-          await backupDoctrineLib(preText)
+          // 覆盖前先把当前状态也备份一次。★ 2026-12-03: 这一步可能悄悄失败（磁盘满 /
+          // 目录只读），所以要看 backupDoctrineLib 的回报再决定 note 怎么写 ——
+          // 「反悔可以再恢复一次」这句是承诺，不能凭意图写。
+          const backup = await backupDoctrineLib(preText)
           await writeFile(libPath, restoredText, 'utf8')
           return {
             ok: true,
             restoredFrom: src,
             entries: n,
             previous: all.length,
-            note: `已用备份覆盖战法库（${all.length} → ${n} 条）。覆盖前的那份也备份了，反悔可以再恢复一次。`,
+            backupOk: backup.ok,
+            backup,
+            note:
+              `已用备份覆盖战法库（${all.length} → ${n} 条）。` +
+              (backup.ok
+                ? backup.unchanged
+                  ? `覆盖前的状态没变，滚动镜像里就是它（${backup.rolling}），反悔可以再恢复一次。`
+                  : `覆盖前的那份也备份了（${backup.rolling}），反悔可以再恢复一次。`
+                : backup.rollingOk
+                  ? `⚠️ 覆盖前的备份**只做成一半**（${backup.error}）：滚动镜像 ${backup.rolling} 是新的，` +
+                    `但 history 快照没留。要回滚就趁下一次写入覆盖镜像之前 restore:"backup"。`
+                  : `⚠️ 覆盖前的备份**失败**（${backup.error}），镜像 ${backup.rolling} 没有写进去 —— ` +
+                    `这次恢复**不可逆**，别再指望「再恢复一次」。`),
           }
         }
 
@@ -4042,9 +4337,11 @@ export function apply(ctx, config) {
           }
         }
 
+        // 请求了哪些 id —— 不管后面走不走写入分支，都要先拿到，才能算出「哪些 id
+        // 根本不在候选里」。
+        const only = Array.isArray(args.ids) ? args.ids.map(String) : null
         const applied = []
         if (args.dryRun === false && cands.length > 0) {
-          const only = Array.isArray(args.ids) ? args.ids.map(String) : null
           const picked = only ? cands.filter((c) => only.includes(c.id)) : cands
           const stamp = new Date().toISOString().slice(0, 10)
           for (const c of picked) {
@@ -4064,8 +4361,16 @@ export function apply(ctx, config) {
           }
         }
 
-        return {
-          ok: true,
+        // ★ 2026-12-03: ids 拼错（dryRun:false, ids:['str_999']）原来照样走到底 ——
+        // picked 一个都没命中、applied 为空，返回体却仍是 ok:true，调用方以为标记过了，
+        // 库里一个字没改。所以把「请求了但不在 candidates 里」的 id 单独列出来，
+        // 且这种情况必须 ok:false —— 失败不能长得像成功。
+        const requested = only ? [...new Set(only)] : []
+        const notFound = requested.filter((id) => !cands.some((c) => c.id === id))
+        const ok = !(notFound.length > 0 && applied.length === 0)
+
+        const out = {
+          ok,
           dryRun: args.dryRun !== false,
           library: all.length,
           active: active.length,
@@ -4077,10 +4382,18 @@ export function apply(ctx, config) {
             : `只观察到 ${matchesObserved} 局，少于 ${minMatches} 局 —— 数据还不够判断，「从未命中」现在多半只是「最近局势用不上」。建议先多打几局。`,
           candidates: cands,
           applied,
+          // 空数组 = 请求的 id 全部命中候选（或根本没给 ids）。
+          notFound,
           reminder:
             'retired 是可逆标记（不删除条目）。复活：feiyu_prune({ dryRun:false, revive:["str_0xx"] })。' +
             '判断理由要由你自己给 —— 这个工具只提供数据，不替你决定。',
         }
+        if (!ok) {
+          out.error =
+            `这些 id 不在候选里：${notFound.join(', ')} —— 库里一个字都没改。` +
+            `能打的 id 见 candidates[].id（通常是 str_ 后面的数字写错了）；先 dryRun=true 看一眼再打。`
+        }
+        return out
       },
     }),
   )
@@ -4105,22 +4418,43 @@ export function apply(ctx, config) {
           description:
             '关键词模式：在 lesson 正文里做大小写不敏感的全文匹配，命中按置信度 + 新近排序；此模式不看 situation。',
         },
+        // ★ 2026-12-03: 同 feiyu_status —— 参谋拿这个工具按战况重查战法，默认查到的
+        // 是锚点 AI（relation=ours）的时代/资源档。指挥的不是锚点那个 AI 时，检索用的
+        // 局势就与 feiyu_mission 开局按 players[0] 算的那套对不上。只加可选入参。
+        player: {
+          type: 'number',
+          description:
+            '要按谁的视角检索（可选，引擎玩家编号 1-8）。不传时按 state.txt 里 relation=ours 的那个玩家推导情境 —— 那是模组的锚点 AI（本机托管、被指挥的那个），人类在文件里是 ally-human / enemy-human；' +
+            '指挥的不是锚点 AI、或者想看人类盟友的资源档，就传它 —— 它同时决定 situations 与 civ/phase 用的是谁。',
+        },
         limit: { type: 'number', description: '最多返回几条，默认 8，上限 20。' },
       },
       // 刻意不调 remember(exec)：参谋会频繁调它，若把 lastSession 记成子代理会话，
       // 下一局的自动唤醒就会投进一个已结束的参谋会话里。
       async execute(args) {
-        // loadDoctrineLib 读不到文件时返回 []，这里不抛错 —— 空库只是"按常识打"。
-        const lessons = await loadDoctrineLib(doctrineLibOf())
+        // 读库失败不抛错：空库/坏库都还能按常识打，但**坏库必须说出来**（见 note）。
+        const lib = await readDoctrineLib(doctrineLibOf())
+        const lessons = lib.lessons
         const limit = Math.max(1, Math.min(20, Math.floor(Number(args.limit) || 8)))
         // 读 state.txt 失败不是错误：这时只用调用方给的 situation 检索。
         let usedState = false
         let situations = []
         let ours = null
+        // ★ 2026-12-03: 传了 player 就按你指定的那个玩家算（默认仍是 state.ours —— 模组
+        // 的锚点 AI）。`ours` 必须跟着一起换：civ / phase 打分用的是它，只换 situations
+        // 会把「指定玩家的局势 + 锚点 AI 的文明/时代」拼进同一份 ctx，检索照样选错战法。
+        const viewPlayer = Number.isFinite(Number(args.player)) ? Number(args.player) : undefined
         try {
-          const state = parseState(await readFile(path.join(gameDirOf(), 'state.txt'), 'utf8'))
-          situations = deriveSituations(state)
-          ours = state.ours || null
+          const state = parseState(await readFile(path.join(gameDirOf(), 'state.txt'), 'utf8'), {
+            playerIndex: viewPlayer,
+          })
+          situations = deriveSituations(state, viewPlayer)
+          ours =
+            (viewPlayer !== undefined
+              ? (Array.isArray(state.players) ? state.players : []).find((x) => x.player === viewPlayer)
+              : null) ||
+            state.ours ||
+            null
           usedState = true
         } catch {
           usedState = false
@@ -4150,6 +4484,9 @@ export function apply(ctx, config) {
           return {
             ok: true,
             library: lessons.length,
+            // ★ 2026-12-03: 坏库和空库必须能分开看。以前两者都只体现成 library=0，
+            // 于是「战法库被改坏了」这行字在输出里根本不存在，参谋会照常按常识打。
+            libraryError: lib.error || null,
             // 关键词模式没有用到情境，就不假装用到了。
             situation: [],
             usedState,
@@ -4160,8 +4497,9 @@ export function apply(ctx, config) {
               lesson: x.lesson,
               tags: x.tags,
             })),
-            note:
-              hits.length === 0
+            note: lib.error
+              ? `${lib.error} —— 关键词没得搜，先修 ${doctrineLibOf()}，别当成「库里没这条」。`
+              : hits.length === 0
                 ? `关键词「${keyword}」在 ${lessons.length} 条战法正文里没有命中（关键词模式不看 situation）。`
                 : `关键词模式：全文匹配「${keyword}」命中 ${hits.length} 条，按置信度 + 新近排序取前 ${picked.length} 条（不看 situation）。`,
           }
@@ -4189,9 +4527,13 @@ export function apply(ctx, config) {
             lesson: x.lesson,
             tags: x.tags,
           })),
-          note: lessons.length
-            ? `情境模式：按 ${situations.join(',') || '无情境'} 打分，从 ${lessons.length} 条里取分数最高的 ${picked.length} 条（与开局注入同一套 selectDoctrine）。`
-            : '战法库为空或读不到 —— 按基本常识打，并在本局结束后总结可复用的战法。',
+          libraryError: lib.error || null,
+          note: lib.error
+            ? `${lib.error} —— 这一局只能按基本常识打。先修 ${doctrineLibOf()}` +
+              `（多半是 JSON 坏了：尾逗号 / 引号 / 编码），别当成「还没攒过战法」。`
+            : lessons.length
+              ? `情境模式：按 ${situations.join(',') || '无情境'} 打分，从 ${lessons.length} 条里取分数最高的 ${picked.length} 条（与开局注入同一套 selectDoctrine）。`
+              : '战法库是空的（文件不存在，从没攒过战法）—— 按基本常识打，并在本局结束后总结可复用的战法。',
         }
       },
     }),
@@ -4310,6 +4652,8 @@ export function apply(ctx, config) {
     let lastArchived = null // { matchId, result, simtick, at }
     // 「读到半截 state.txt」的告警只报一次（每 5 秒刷一行没意义，但完全不报也不行）。
     let warnedIncomplete = false
+    // 战报落盘失败的告警也按「每局一次」去重：失败会每 5 秒重试，不拦一下就是刷屏。
+    let warnedWriteFail = null // 已经报过落盘失败的 matchId
     let stop2 = null
     let disposed2 = false
     ctx.on('dispose', () => {
@@ -4426,19 +4770,37 @@ export function apply(ctx, config) {
           const settled = now - pending.lastChangeAt >= SETTLE_MS
           const gaveUp = now - pending.firstAt >= MAX_WAIT_MS
           if (settled || gaveUp) {
-            const dir = await writeReport(pending.matchId, text, over)
-            console.log(
-              `[feiyu] 战报已自动归档：${dir}（结果 ${over}，simtick=${simtick}，` +
-                `${settled ? '战况已稳定' : '等待超时'}）`,
-            )
-            lastArchived = { matchId: pending.matchId, result: over, simtick, at: now }
-            curMatch = null
-            pending = null
+            // ★ 2026-12-03: writeReport 的 mkdir/writeFile 原来和「读 state.txt」共用一个
+            // catch，于是战报目录不可写时，落盘失败被当成「文件还没好」静默吞掉 ——
+            // 一行日志都没有，「日志里没有『战报已自动归档』」会被读成「这局没结束」，
+            // 而事实是归档每一拍都在失败。读写拆开后：写失败必须留痕（同局一次），
+            // pending 不前进 ⇒ 下一拍继续重试，目录修好后仍会自动归档。
+            try {
+              const dir = await writeReport(pending.matchId, text, over)
+              console.log(
+                `[feiyu] 战报已自动归档：${dir}（结果 ${over}，simtick=${simtick}，` +
+                  `${settled ? '战况已稳定' : '等待超时'}）`,
+              )
+              lastArchived = { matchId: pending.matchId, result: over, simtick, at: now }
+              curMatch = null
+              pending = null
+              warnedWriteFail = null
+            } catch (e) {
+              if (warnedWriteFail !== pending.matchId) {
+                warnedWriteFail = pending.matchId
+                console.warn(
+                  `[feiyu] autoCurate 战报落盘失败（matchId=${pending.matchId}，结果 ${over}）：` +
+                    `${String(e?.message ?? e)} —— 这是归档失败，不是「这局还没结束」。` +
+                    `查 ${reportsDirOf()} 是否可写、有没有空间。每 5 秒重试，成功前只报这一次。`,
+                )
+              }
+            }
           }
         }
         lastOver = over
       } catch {
-        /* state.txt 不存在 / 正在被重写：下一轮再看 */
+        /* 只剩「读 state.txt / 解析」这一层：文件不存在或正在被重写，下一轮再看。
+           写战报的失败已经在上面单独 catch 掉了，不会掉进这里。 */
       }
     }
     // 5 秒一次足够：state.txt 本身每 5 秒才重写一次。

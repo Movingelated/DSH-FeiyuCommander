@@ -2495,6 +2495,38 @@ export function apply(ctx, config) {
 
         const playbook = [
           depthWarning ? depthWarning + '\n' : '',
+          // ★★★ 2026-12-03: 多人局的第一句话，必须在所有 target 教程之前。
+          //
+          // 这个 playbook 下面用整整 20 行教指挥官怎么用 ai_target_，
+          // 而多人局里那一整组字段会被 feiyu_intent 直接拒收（ok:false, wrote:[]）。
+          //
+          // 代价已经量过：2026-12-03 压测里一个指挥官照着下段行事，
+          // 认真分析了对面的经济、写了 4 次意图，一个字节都没到达。
+          st.multiplayer
+            ? [
+                '⚠️⚠️⚠️ 本局是【多人局】—— 你只有两个动词：pose 和 gather',
+                '',
+                '本文件下面有一整节「你现在有移动这个动词了」和「决策铁律」，',
+                '里面关于 ai_target_* 的内容在多人局【全部不适用】。不要试。',
+                '',
+                'feiyu_intent 带 targetKind / targetX / targetZ / targetPlan / targetLeash / targetRange',
+                '任一项，在多人局都会返回 ok:false + wrote:[]，一个字都不写。',
+                '同理：build 和 abilities 也拒收。',
+                '',
+                '原因：它们落到 Lua 层对象（Encounter / 评分表），不参与锁步复制——',
+                '只有托管那个 AI 的机器执行得了，对端不行，部队一动两端就分叉。',
+                '',
+                '**所以你能做的只有：**',
+                '  · pose   —— 定战略方向（进攻 / 防守 / 爬时代 / 造远程兵 / 攻城 / 造墙）',
+                '  · gather —— 定四资源配比',
+                '',
+                '部队由 AI 自己攒、自己找目标打。你是总参谋长，不是操作手。',
+                '',
+                '判断一个姿态有没有生效，看「产出端」——comp 兵种构成、资源流向、mil 增长；',
+                '绝不能看「位置端」（distHome / distEnemy）——无 target 时位置的主导权不在 pose 手里。',
+                '',
+              ].join('\n')
+            : '',
           `【本局已接管：${matchId}】`,
           ``,
           `受控 AI（引擎编号）：${players.join(', ')}`,

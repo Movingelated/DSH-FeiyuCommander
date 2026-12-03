@@ -2957,6 +2957,10 @@ function AI_ScanBuildings()
 	end
 	print(string.format("[AI] BLDG own=%d ally=%d enemy=%d neutral=%d",
 		tally.own, tally.ally, tally.enemy, tally.neutral))
+	-- ★ 2026-12-03: 存一份给 Mod_OnGameOver 当最后一道判据。
+	-- 理由：GameOver 时玩家对象可能已经失效，Player_GetID 会返回 nil，
+	-- Player_IsAlive 也就无从查起。而建筑数是遍历出来的，不依赖玩家对象。
+	_local.lastOwnBuildingCount = tally.own
 	-- own  `if b.owner ~= "own"` 
 	--  [AI] BLDG  own=6"6 "
 	-- 2026-11-30 p1 
@@ -3908,8 +3912,46 @@ function Mod_OnGameOver()
 	-- they had lost a match they had just won.
 	local who = _local.aiIntentP
 	if who == nil then who = AI_DeterministicLocal() end
+	-- ★★ 2026-12-03 真机联机抓到的：这段在「我们团灭三家」的局里写下了 lose。
+	--
+	-- 当时的引擎日志（同一个 tick，相差 1 毫秒）：
+	--   Core_SetPlayerDefeated() - Player 1 defeated
+	--   Core_SetPlayerDefeated() - Player 3 defeated
+	--   Core_SetPlayerDefeated() - Player 4 defeated
+	--   Core_SetPlayerVictorious() - Player 2 wins      <- 引擎说我们赢了
+	--   [AI] GameOver result=lose                       <- 这里写反了
+	--
+	-- 病因是 Player_GetID() 返回的是 1000 段的引擎 id，而 Player_IsAlive()
+	-- 要的是 1~8 的栏位号。传 1003 进去它返回 false，pcall 也不抛错，
+	-- 于是 alive 停留在初始值 false，赢局被写成输局。
+	-- （本文件 6417 行的注释早就记过同一件事：「Player_GetID() returns
+	--   1000-ish engine ids」，而这里没跟着改。）
+	--
+	-- 而且 GameOver 时玩家对象可能已经失效，Player_GetID 会直接返回 nil，
+	-- 那就更没得救。所以：先试记下来的栏位号，再试 id，最后退回建筑数。
 	local alive = false
-	pcall(function() alive = Player_IsAlive(Player_GetID(who)) end)
+	local slot = _local.aiIntentSlot
+	if slot == nil and _local.intents ~= nil then
+		-- 没有显式槽位时，拿我们正在驱动的那一格的 idx
+		local it = _local.intents[_local.aiIntentP ~= nil and 1 or 1]
+		if it ~= nil then slot = it.idx end
+	end
+	if slot ~= nil then
+		pcall(function() alive = Player_IsAlive(slot) end)
+	end
+	if not alive then
+		local pid = nil
+		pcall(function() pid = Player_GetID(who) end)
+		if pid ~= nil then
+			pcall(function() alive = Player_IsAlive(pid) end)
+		end
+	end
+	if not alive then
+		-- 最后一道：我们自己的建筑还在（GameOver 那一刻的 own 数是可靠的，
+		-- 它来自 AI_ScanBuildingOwnership 的遍历，不依赖玩家对象）。
+		local own = _local.lastOwnBuildingCount
+		if own ~= nil and own > 0 then alive = true end
+	end
 	_local.gameOverResult = alive and "win" or "lose"
 	print("[AI] GameOver result=" .. tostring(_local.gameOverResult))
 	pcall(function() AI_WriteState() end)

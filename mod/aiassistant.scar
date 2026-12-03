@@ -1702,7 +1702,7 @@ AI_UNIT_HP = {
 -- Lineage: 21 and below = the merged build (one mod, two sets of semantics).
 --          22 = single-player fork  /  23 = multiplayer fork (this one).
 -- Check the other build before publishing.
-AI_MOD_VERSION = "39"
+AI_MOD_VERSION = "40"
 
 function AI_UnitHP(bpName)
 	if bpName == nil or AI_UNIT_HP == nil then return 0 end
@@ -6755,13 +6755,26 @@ function AI_EnsureEncounter()
 		return _G["Encounter_Create"] ~= nil
 	end
 	_local.encFrameworkReady = true
-	for _, planFile in ipairs({		"encounterplans/plan_attack.scar",
+	-- ★ EVERY IMPORT REPORTS ok/err. THE SILENT VERSION COST US A ROUND TRIP.
+	--
+	-- v39 wrapped these in a bare pcall that printed nothing on failure. The field
+	-- report came back as "import ok=true but Attack.start is still Main (string)",
+	-- and from that log nobody could tell whether the path resolved, whether the
+	-- file loaded, or whether the phase simply is not defined in it. A diagnostic
+	-- that cannot separate those three is not a diagnostic.
+	--
+	-- (Also restores the array formatting: an earlier patch left the first entry on
+	-- the same line as "ipairs({", which is valid Lua but hides the list.)
+	for _, planFile in ipairs({
+		"encounterplans/plan_attack.scar",
 		"encounterplans/plan_defend.scar",
 		"encounterplans/plan_move.scar",
 		"encounterplans/plan_townlife.scar",
 		"encounterplans/plan_donothing.scar",
 	}) do
-		pcall(function() import(planFile) end)
+		local pok, perr = pcall(function() import(planFile) end)
+		print("[AI] ENC import " .. planFile .. " ok=" .. tostring(pok)
+			.. " err=" .. tostring(perr))
 	end
 	-- One line that separates a real fix from a hopeful one:
 	-- start=<function> means the phase resolved; start="Main" means it is still
@@ -6774,6 +6787,21 @@ function AI_EnsureEncounter()
 				if type(entry) == "table" and entry.name == "Attack" then
 					print("[AI] ENC Attack.start = " .. tostring(entry.start)
 						.. " (" .. type(entry.start) .. ")")
+					-- When start is the string "Main", a phase under that key has to exist
+					-- or the plan can never begin. Print what is actually there.
+					if type(entry.phases) == "table" then
+						local keys = {}
+						for pk, pv in pairs(entry.phases) do
+							keys[#keys + 1] = tostring(pk) .. "(" .. type(pv) .. ")"
+						end
+						table.sort(keys)
+						print("[AI] ENC Attack.phases = [" .. table.concat(keys, ",") .. "]")
+						local byName = entry.phases["Main"]
+						print("[AI] ENC Attack.phases.Main = " .. tostring(byName)
+							.. " (" .. type(byName) .. ")")
+					else
+						print("[AI] ENC Attack.phases is " .. type(entry.phases))
+					end
 					break
 				end
 			end

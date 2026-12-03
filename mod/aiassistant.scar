@@ -1702,7 +1702,7 @@ AI_UNIT_HP = {
 -- Lineage: 21 and below = the merged build (one mod, two sets of semantics).
 --          22 = single-player fork  /  23 = multiplayer fork (this one).
 -- Check the other build before publishing.
-AI_MOD_VERSION = "42"
+AI_MOD_VERSION = "43"
 
 function AI_UnitHP(bpName)
 	if bpName == nil or AI_UNIT_HP == nil then return 0 end
@@ -10169,21 +10169,30 @@ function AI_StateText()
 			lines[#lines + 1] = "  " .. row
 		end
 	else
-		lines[#lines + 1] = string.format("pose=%s weight=%.2f  (legacy strategy.txt)",
-			tostring(_local.aiPose or "none"), _local.aiPoseWeight or 1.0)
-		-- HONEST LABEL (2026-12-02).
+		-- ★ NO NUMBERS HERE. 2026-12-03.
 		--
-		-- Nothing pushes this value any more: the unconditional
-		-- SetGathererDistributionOverride in AI_ApplyAIIntent was removed because it
-		-- overwrote the arbiter's gather every tick. What is printed here is the
-		-- frozen default (0.60/0.30/0.10/0.00) that only the legacy strategy.txt
-		-- path could ever change -- and that path is unreachable in takeover mode.
+		-- This branch used to print _local.aiPose / _local.aiGather -- a frozen
+		-- pair (0.60/0.30/0.10/0.00) that nothing has written since the
+		-- unconditional SetGathererDistributionOverride was removed from
+		-- AI_ApplyAIIntent. The '(NOT applied)' wording was accurate, but the
+		-- NUMBERS beside it came from no file, no intent and no engine call --
+		-- they were the initialisers at the top of this file.
 		--
-		-- Printing it as if it were live is the exact failure this project keeps
-		-- hitting: a log line that describes something nobody does. So say so.
-		lines[#lines + 1] = string.format("gather=%.2f/%.2f/%.2f/%.2f  (legacy strategy.txt, NOT applied)",
-			_local.aiGather.food, _local.aiGather.wood,
-			_local.aiGather.gold, _local.aiGather.stone)
+		-- A corps commander in a live stress test did exactly what those numbers
+		-- invited: read 0.60/0.30/0.10/0.00 mid-window, checked strategy_p1.txt,
+		-- found 0.40/0.34/0.24/0.02 there, and concluded the mod 'falls back to
+		-- factory defaults for 10 seconds after every write'. That reached the
+		-- whole team as a briefing item before it was traced back to these lines.
+		--
+		-- Real behaviour: while apply_at_tick is in the future the push block is
+		-- skipped entirely (gated on `ready`), so the ENGINE keeps whatever it was
+		-- last given. state.txt is describing a window in which no value exists
+		-- yet, so it should say that and nothing else.
+		--
+		-- Rule this project keeps relearning: if a field cannot be observed, do
+		-- not print a plausible number for it. Say unknown.
+		lines[#lines + 1] = "pose=unknown  (intent pending: apply_at_tick is in the future)"
+		lines[#lines + 1] = "gather=unknown  (engine keeps its last value; nothing is pushed)"
 	end
 	-- engine-computed strength ratio, refreshed on the same 6-tick beat as comp.
 	-- This is the honest "": it already folds in unit types, techs and

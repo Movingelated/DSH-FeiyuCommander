@@ -889,6 +889,20 @@ export function parseState(text, opts = {}) {
   // 缺失行会被读成「AI 已绑定」：多人权威机上 canCommand 跟着变真，feiyu_mission 的
   // 硬性前置被放行，然后整局在指挥一个不存在的绑定，且没有任何报错。
   // 所以「没有这一行」显式归成「没绑定」，上面算出的 complete 与本字段一起收口。
+  // ★★★ 2026-12-03 真机联机实测：锚点是谁，和「能不能指挥某个玩家」是两回事。
+  //
+  // 那一局：大厅设的接管槽是 p4，模组锚点却是 p3。
+  //   MI skip p4 (no AIPlayer handle)      ×11 次   ← p4 从来没被应用过
+  //   MI APPLIED p3 ...                    多次      ← p3 一直在生效
+  // 而 canCommand 答的是「本机能指挥它自己的锚点吗」= 是，
+  // 于是 feiyu_mission players:[4] 返回了 ok:true + seeded，而 p4 一个字都没到达。
+  //
+  // 所以把锚点解出来，让 mission 能对比「你要指挥的」和「本机真能指挥的」。
+  out.anchorPlayer = (() => {
+    const m = /driving p(\d+)/.exec(String(out.raw.intent || ''))
+    return m ? Number(m[1]) : null
+  })()
+
   const aipRaw = (out.raw.aip || '').trim()
   out.aipLineMissing = aipRaw === ''
   out.aiHostedLocally = aipRaw.startsWith('ok') ? true : aipRaw.startsWith('NOT-LOCAL') ? false : null
@@ -2086,13 +2100,32 @@ export function apply(ctx, config) {
         }
 
         // 硬性前置：本机到底能不能指挥。判据是 canCommand（见 parseState），
-        // 不是单纯的 aip=ok —— 多人局里非本机 AI 可以靠广播指挥，那是可用路径。
+        // ★★ 2026-12-03 真机联机：canCommand=true 只说明「本机能指挥它自己的锚点」，
+        // 聚说不了「能指挥你要那个玩家」。那一局：锚点 p3、要指挥 p4，
+        // canCommand=true 放行了 mission，而日志里 p4 一直是 MI skip（无句柄），一个字都没到达。
+        //
+        // 所以在硬闸之后再加一道「锚点对比」：要指挥的人不包含锚点时，
+        // 不报错（因为那可能真的能跑），但必须明说「这些槽位不一定能被应用」，
+        // 并告诉调用方怎么自己验（grep MI skip）。
         if (!st.canCommand) {
           throw new Error(
             `无法指挥：${st.aiHostWarning || '本机无法指挥这个 AI'}\n` +
               `（state.txt: aip=${String(st.raw.aip || '').trim()} | sync=${String(st.raw.sync || '').trim()}）`,
           )
         }
+
+        // ---- 锚点对比：这一段是上面那个假绿灯的直接解法 ----
+        const anchor = st.anchorPlayer
+        const notAnchor = players.filter((p) => anchor !== null && p !== anchor)
+        const anchorWarning =
+          anchor !== null && !players.includes(anchor)
+            ? `⚠️ 本机的模组锚点是 **p${anchor}**，而你要指挥的是 ${players.map((p) => 'p' + p).join(' / ')}。` +
+              `\n   锚点是「本机真正拿到句柄、每拍在应用意图」的那个 AI，它不一定等于你选的。` +
+              `\n   判据：看 scarlog 里有没有 \`MI APPLIED p${players[0]}\`。` +
+              `\n   只要出现 \`MI skip p${players[0]} (no AIPlayer handle)\`，就是本机碰不到它，` +
+              `写下去的意图一个字都不会生效。` +
+              (notAnchor.length ? `\n   可以改成 players:[${anchor}]（本机能指挥的那个），但那不一定是大厅设的接管槽。` : '')
+            : null
 
         const matchId = args.matchId || `m${Date.now()}`
 
@@ -2613,6 +2646,12 @@ export function apply(ctx, config) {
           doctrineSource,
           doctrineCount,
           disabledSlots: disabled,
+          // ★ 2026-12-03: 锚点不等于你选的人。有差异就在这里说出来。
+          //
+          // 真机联机那一局：锚点 p3、要指挥 p4。canCommand=true 放行了本次调用，
+          // 而 p4 在日志里一直是 MI skip（无句柄）—— 意图一个字都没到达。
+          anchorPlayer: anchor,
+          anchorWarning,
           // ★ 2026-12-03: 这三个清单要**一起**看，才说得清这一轮播种到底动了什么。
           //
           // 以前只有 preserved 的计数：seeded 这个数组建了、填过，却从未出现在返回体里。

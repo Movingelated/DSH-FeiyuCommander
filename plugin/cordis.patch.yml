@@ -1,0 +1,29 @@
+- insert:
+    - id: feiyu-commander
+      name: '@local/dsh-feiyu-commander'
+      # 字段留空即用自动检测 / 默认值：
+      #   gameDir            留空 = 自动定位《帝国时代 IV》用户目录（注册表 → OneDrive → 家目录）
+      #   reportsDir         留空 = <游戏目录>/feiyu-reports
+      #   doctrineLibPath    留空 = <游戏目录>/feiyu-strategy.json
+      # 需要覆盖时在设置页「大肥鱼指挥官」里改，**不要在这里写死路径**。
+      config:
+        gameDir: ''
+        reportsDir: ''
+        maxStrategyLessons: 60
+        autoCurate: true
+        maxDrivenAI: 4
+
+# 关于委派深度（maxDepth）：
+#
+# 三层编制 lead(0) → 阵营指挥官(1) → 参谋(2) 需要 maxDepth >= 2，
+# 而 @deepseek-ai/dsh-subagent 的 maxDepth **出厂默认是 1**，那样参谋（孙代理）建不出来。
+#
+# 但那不是你该管的事 —— 这是**玩家自己 profile 的设置**，本插件不去覆盖它。
+# 请你在自己 profile 的 cordis.patch.yml 里加：（详见 README）
+#
+#   - id: subagent
+#     config:
+#       maxDepth: 2
+#       maxActiveSubagents: 16
+#
+# 没加也不会静默失败：feiyu_mission 会读实际生效的深度，不足时在 playbook 顶部明确告诉你。

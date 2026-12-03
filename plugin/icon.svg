@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64">
+  <rect width="64" height="64" rx="14" fill="#1b3a5c"/>
+  <!-- whale tail -->
+  <path d="M32 40c-3-6-4-11-2-16 2 4 4 6 7 7-2-6-1-11 1-15 2 5 4 9 3 15 3-2 5-5 6-9 2 6 0 12-4 17 3 1 6 0 9-2-3 6-9 9-15 9s-12-3-15-9c3 2 6 3 9 2z" fill="#6fd0e8"/>
+  <!-- eyes -->
+  <circle cx="24" cy="24" r="2.4" fill="#0d2233"/>
+  <circle cx="40" cy="24" r="2.4" fill="#0d2233"/>
+  <!-- wave -->
+  <path d="M8 52q6-5 12 0t12 0 12 0 12 0" stroke="#3f8fbf" stroke-width="3" fill="none" stroke-linecap="round"/>
+</svg>

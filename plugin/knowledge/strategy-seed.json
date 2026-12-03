@@ -1,0 +1,188 @@
+{
+  "_meta": {
+    "name": "大肥鱼 战法库 · 种子",
+    "purpose": "这是**种子**，不是完整战法库。战法库被认为是使用者的个人资产：这里只放 11 条「怎么用这套工具」+ 基础 RTS 常识，让新装的人开局时手上有东西可查，而不给走使用者自己积累的机会。插件第一次运行时会把这份复制到游戏目录，之后再也不会覆盖 —— 你的积累永远是你的。",
+    "count": 11,
+    "entries": [
+      "str_001",
+      "str_004",
+      "str_015",
+      "str_017",
+      "str_021",
+      "str_027",
+      "str_031",
+      "str_033",
+      "str_038",
+      "str_047",
+      "str_076"
+    ],
+    "updatedAt": "2026-12-01"
+  },
+  "lessons": [
+    {
+      "id": "str_001",
+      "tags": {
+        "civ": "any",
+        "phase": "feudal",
+        "situation": "mil_zero",
+        "role": "war"
+      },
+      "lesson": "军队为 0 时不要切 combat/offense，切 ranged。ranged 是「生产+使用」合一的姿态，能从零起兵；combat 需要已有军队，0 兵时切过去只是空转，AI 会一直不造兵。实测对照：同一局里 p3 用 ranged 从 0 兵长到 12 兵并获胜，p2 用 combat 从 1 兵只到 8 兵。",
+      "claim": "mil=0 时唯一有意义的军事姿态是 ranged",
+      "evidence": "feiyu-reports/<MATCHID>：终局 p3 mil=12 vs p2 mil=8，p3 胜",
+      "confidence": "high",
+      "source": "match <MATCHID>",
+      "seq": 1,
+      "hits": 1
+    },
+    {
+      "id": "str_004",
+      "tags": {
+        "civ": "any",
+        "phase": "any",
+        "situation": "resource_hoarding",
+        "role": "dev"
+      },
+      "lesson": "某资源超过另一资源 4 倍时，那个资源已经闲置了，它的权重必须降下来。金 1930 而木 78 意味着金完全在睡觉。判断配比不要看「还缺什么」，要看「哪个已经多到花不完」—— 花不出去的资源等于没采。 ⚠️ 前提（2026-11-29 实测补充）：这条的前提是配比真的被施加了。成熟经济里它不会被施加（见 str_011），所以\"把某个资源的权重降下来\"这个动作本身常常不产生效果 —— 要降的是 AI 对该资源的评分意愿。",
+      "claim": "某资源 > 另一资源 4 倍即为闲置，权重必须降",
+      "evidence": "feiyu-reports/<MATCHID>：p2 终局金 1930 / 木 78（24 倍），金权重却还有 0.10",
+      "confidence": "medium",
+      "source": "match <MATCHID>",
+      "seq": 2
+    },
+    {
+      "id": "str_015",
+      "tags": {
+        "civ": "any",
+        "phase": "any",
+        "situation": "march_time",
+        "role": "war"
+      },
+      "lesson": "★ 算行军时间必须用【实测速度】，不能用标称速度。带攻城器的部队会被最慢的单位拖住：p3 的兵标称 5.00，但带 5 台 trebuchet（2.5）后被钉死在 5.3 格/tick，从 456 格回防要 86 tick —— 谁都赶不上。任何「某某部队回来接战」的计划，先查这支队伍里最慢的单位是什么。",
+      "claim": "行军时间按队内最慢单位算，不按标称",
+      "evidence": "p3 带 5 台 trebuchet 时全队 5.3 格/tick，86 tick 才到位",
+      "confidence": "high",
+      "source": "match-2026-11-29-04",
+      "seq": 3
+    },
+    {
+      "id": "str_017",
+      "tags": {
+        "civ": "any",
+        "phase": "any",
+        "situation": "counter_comp",
+        "role": "war"
+      },
+      "lesson": "★ 兵种用途要按对手的实际编成分配，不要按「听起来克制」：① mangonel + 高血近战（战象 hp400）是【弓骑】的答案（AoE 打堆 + 吸箭），不是反炮耗材 ② 骑兵是【bombard】的唯一答案 —— horseman_4 的 7.5 速是全场唯一追得上撤退炮（3.0 速）的东西，绝不能拿去换弓骑 ③ 矛克骑但追不上炮：矛永远打不掉撤退中的攻城器。",
+      "claim": "mangonel 打弓骑、骑兵打炮、矛追不上炮",
+      "evidence": "war 参谋的硬约束推导 + p2 编成（5 mangonel + 18 重甲 + 2 战象）正对 p5 的 36 弓骑",
+      "confidence": "high",
+      "source": "match-2026-11-29-04",
+      "seq": 4
+    },
+    {
+      "id": "str_021",
+      "tags": {
+        "civ": "any",
+        "phase": "any",
+        "situation": "upgrade_pose",
+        "role": "dev"
+      },
+      "lesson": "★★ `ai_pose=upgrade` 能整建制升级部队，而且比继续加兵便宜。实测 p2 的 comp 从 spearman_1 ×85 变成 spearman_2 ×85（hp 80→90），armyHp 9300→10150 在 10 tick 内完成。⇒ 当手里有一大票同兵种老单位、且资源富余时，`upgrade` 的性价比高于继续产兵。",
+      "claim": "upgrade 整建制升级；85 只升级比第 86 只便宜",
+      "evidence": "p2 spearman_1 x85 -> spearman_2 x85，armyHp 9300->10150，10 tick",
+      "confidence": "high",
+      "source": "match-2026-11-29-04",
+      "seq": 5
+    },
+    {
+      "id": "str_027",
+      "tags": {
+        "civ": "any",
+        "phase": "any",
+        "situation": "movement",
+        "role": "arbiter"
+      },
+      "lesson": "★★★ 你现在有「移动」这个动词了 —— 这是本产品最重要的一次扩容。意图文件支持：ai_target_kind=point + ai_target_x/ai_target_z（相对该 AI 自己 TC 的偏移）+ ai_target_plan=Move|Defend|Attack|TownLife|DoNothing + ai_target_leash（脱离距离）+ ai_target_range（交战距离）。模组把它翻译成 Encounter，接管该 AI 全部军事小队。四种典型用法：① 召回军队 = point + 坐标填后方 + plan=Defend ② 占位守线 = point + plan=Defend + leash 60~80 ③ 集火某点 = point + plan=Attack + range 30 ④ 解除 = ai_target_kind=none。⚠️ 派出去不会自己回来，除非再下一次指令或写 none。⚠️ 这会接管全部部队，所以别为了小事下指令 —— 一旦下出去，该 AI 的全部兵都会朝那个点走。",
+      "claim": "用 ai_target_kind=point 下达运动指令；派出去不会自己回来",
+      "evidence": "scar 的 AI_ApplyTargetOrder + Encounter 框架（eng_050/053 实证能驱动单位走路）；本局实测「姿态召回不了军队」是最大缺口",
+      "confidence": "high",
+      "source": "2026-11-29 实装",
+      "seq": 6
+    },
+    {
+      "id": "str_031",
+      "tags": {
+        "civ": "any",
+        "phase": "any",
+        "situation": "movement_leash",
+        "role": "war"
+      },
+      "lesson": "移动指令的 ai_target_leash 必须大于到目标的距离，否则部队走到一半会被『离家太远』判定拽回，外部症状是『兵根本不动』。判据：下目标前先算距离（state 的 `army pN distToOurTC`，或由基地坐标反解），令 leash ≥ dist × 1.5；默认 600 在大图上会直接卡死。实测：目标 610 格而 leash=600，90+ tick 里 distHome 在 26~55 之间摆动、distEnemy 死卡在 395 一格不动；改成 leash=2000 后一帧内 distEnemy 395→278、distHome 26→143（单帧推进 117 格）。凡是看到『`TGT squads=N` 挂上了但部队不前进』，先查 leash，不要先怀疑绑定或姿态。\n⚠️ 与 str_045 并列阅读：本条（leash 要 ≥ 距离×1.5，否则半路折返）成立；但给足 leash 也**不是位置硬约束** —— 实测 leash=100 下部队仍跑到 287 格（超出 187）。",
+      "claim": "ai_target_leash 必须 ≥ 目标距离×1.5，否则部队中途被拽回",
+      "evidence": "m-sp-guard: 目标 610 格 / leash 600 ⇒ distEnemy 卡 395 达 90+ tick；改 leash=2000 后单帧 distEnemy 395→278、distHome 26→143",
+      "confidence": "high",
+      "source": "match m-sp-guard-2026-11-30-0100",
+      "seq": 7
+    },
+    {
+      "id": "str_033",
+      "tags": {
+        "civ": "any",
+        "phase": "any",
+        "situation": "pose_composition",
+        "role": "arbiter"
+      },
+      "lesson": "姿态影响的是兵种构成，不是启动时间。实测：切 ranged 后 p1 的第一个兵确实是射手（unit_archer_2_rus，hp70），但等了 179 tick（约 15 分钟）才出来，因为它全程木/金见底。判据：切了姿态后，先看『出的第一个兵是不是该姿态的兵种』（那是姿态生效的证据），再看『多久出第一个兵』（那是资源问题）；两件事分开判，绝不能用『很久没出兵』去否定姿态。",
+      "claim": "姿态管兵种、资源管时点；两件事必须分开判",
+      "evidence": "m-sp-guard: ranged 后首个兵 = unit_archer_2_rus（弓），但耗时 179 tick，期间 W69/G44 见底",
+      "confidence": "high",
+      "source": "match m-sp-guard-2026-11-30-0100",
+      "seq": 8
+    },
+    {
+      "id": "str_038",
+      "tags": {
+        "civ": "any",
+        "phase": "any",
+        "situation": "intent_file_safety",
+        "role": "arbiter"
+      },
+      "lesson": "仲裁者可写的 `strategy_pN.txt` 是穷举清单、不是举例：不在清单里的 pN 一律不碰，哪怕『顺手』。判断某个文件是种子还是自己的，看首行是否以 `# <matchId>: seeded by feiyu_mission` 开头。误写与残留的代价是真实的，本晚三起险情：①对手机器上那份 14:30 的旧 strategy_p4.txt 带着 apply_at_tick=2410，当局 simtick 已 2280+，差 130 tick 就会自己跑起来去打敌方 TC；②p2 已从 AI 变成人类，旧文件仍在对它下发意图；③仲裁者把 p2 的配置误写进 strategy_p4.txt。处置原则：不删文件，改写成 `ai_intent_enable=0`——那是唯一被认可的复位态，下一局会被 feiyu_mission 正常覆盖。",
+      "claim": "可写清单是穷举；误写/残留文件置 ai_intent_enable=0 复位",
+      "evidence": "本晚三起：旧 p4 文件 apply_at_tick=2410（差 130 tick 引爆）；p2 变人类仍被下发；误写 strategy_p4.txt",
+      "confidence": "high",
+      "source": "2026-11-29/30 多局",
+      "seq": 9
+    },
+    {
+      "id": "str_047",
+      "tags": {
+        "civ": "any",
+        "phase": "any",
+        "situation": "gather_channel_limit",
+        "role": "dev"
+      },
+      "lesson": "★★ 关于 ai_gather_* 的效力，与 str_011 的「成熟经济里改不动/只影响新闲置村民」并列记录、不完全一致：本局实测是「会重派，但滞后 20+ tick」。证据：p3 木权重一路 0.34→0.22→0.13→0.09 期间，木收入反而随村民数从 +18.1 升到 +22.8/tick（滞后窗口内仍在涨），再过 14 tick 降到 +7.6/tick——说明改派确实发生，只是慢。⇒ 下次怎么动：①改权重后至少等 20 tick 再判对错，20 tick 内不符合预期不算失败；②25~30 tick 后目标资源仍无变化，才判「改不动」并转建造/姿态通道；③权重只用于修长期结构性错配，不救短窗口（与 str_034 一致）。",
+      "claim": "gather 权重会重派但滞后 20+ tick；20 tick 内不符合预期不算失败",
+      "evidence": "<MATCHID>：p3 木权重 0.34→0.09 期间木收入 +18.1→+22.8/tick，14 tick 后降到 +7.6/tick",
+      "confidence": "medium",
+      "source": "<MATCHID>",
+      "seq": 10
+    },    {
+      "id": "str_076",
+      "tags": {
+        "civ": "any",
+        "phase": "any",
+        "situation": "attack_command",
+        "role": "arbiter"
+      },
+      "lesson": "★★★★【攻击：用 ai_target_kind，它会自己追人】\n\n`ai_target_kind = enemy_army / enemy_building / enemy_tc / enemy_king` **每拍重新解析目标**，敌人跑它就跟着更新。这是唯一能追人的写法。\n\n| 想干什么 | 用什么 |\n|---|---|\n| 打掉对方军队 | `enemy_army` + `Attack` |\n| 拆建筑 / 破经济 | `enemy_building` + `Attack` |\n| 拆主基地 | `enemy_tc` + `Attack` |\n| 斩首（弑君局） | `enemy_king` + `Attack`，三门全过才能用 |\n| 守住某点 | `point` + `Defend`（**绝不能写 none**） |\n| 撤兵 | `point` + `Defend` 到后方坐标 |\n| 去打某个坐标 | `point` + `Attack` + `range 30` |\n| 全面压上 | `pose=offense` + `enemy_army` |\n| 解除任务 | `none` |\n\n⚠️ 用点目标（point）追移动中的敌人会震荡 —— 实测每 35 秒改一次坐标，\n部队在 distHome 40~106 之间来回摆，5 分钟没接上。**点目标是设伏用的，不是追人用的。**\n追人只能用 `enemy_*`（引擎自己重解）。\n\n## 判断打得好不好：三个量同向才算数\n\n**`attacked` 不可靠**（只统计存活编队，被歼灭时反而显示 0，见 eng_211）。看：\n`CF 的 mil=` + 面板 `hp=` + `army pN n=`，三者同向才算真打。\n\n## 一句话\n\n**攻击用 `enemy_* + Attack`，因为它自己会追人；点目标只用来设伏和守点。**",
+      "claim": "攻击用 ai_target_kind + Attack；只有这一种写法（细路径已移除）",
+      "evidence": "2026-12-01 细路径整条移除（eng_213）；点目标追人震荡实测 35 秒改一次坐标、distHome 40~106 摆动 5 分钟未接战。",
+      "confidence": "high",
+      "source": "2026-12-01 实测 + 设计口径",
+      "seq": 11
+    }
+  ]
+}

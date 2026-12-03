@@ -1,0 +1,12 @@
+{
+  "meta": {
+    "title": "Feiyu Commander",
+    "description": "Hands the built-in AI of Age of Empires IV to DeepSeek: reads live match state, runs a war / development / audit staff plus an arbiter, and steers the AI legally by writing intent files only. Requires the in-game 'Feiyu' mod.",
+    "detail": "docs/DETAIL.md"
+  },
+  "tools": {
+    "feiyu_status": "Read the live match state (including whether this machine can command the AI)",
+    "feiyu_mission": "Start a commanded match (multiple AI slots supported)",
+    "feiyu_curate": "Summarize finished match reports"
+  }
+}

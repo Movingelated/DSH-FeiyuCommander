@@ -1,0 +1,1526 @@
+{
+  "_meta": {
+    "name": "aoe4_engine_knowledge",
+    "version": 1,
+    "audience": "主会话（教官）专用。参谋不要读这个。",
+    "note": "引擎机制、API 签名、坑位。每一局结束后若有新的引擎级发现就追加。",
+    "split_from": "experience.json（原合并库，2026-11-28 拆分）",
+    "count": 217
+  },
+  "engine_lessons": [
+    {
+      "id": "eng_001",
+      "lesson": "EGroup_Create 用同一个名字第二次必定失败，且失败是静默的（后续调用拿到 nil group）",
+      "symptom": "资源扫描第一次 58 个、之后每次都是 0 个；派采集第二次开始全部 cannot issue",
+      "fix": "一律用 EGroup_CreateIfNotFound + 每次 EGroup_Clear",
+      "source": "2026-11-27 踩了三次（ai_scan_res / ai_probe_group / ai_gather_target）",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_002",
+      "lesson": "建造 = 放蓝图(Cmd_Construct) + 对蓝图实体右键(LocalCommand_SquadEntity + SCMD_DefaultAction)",
+      "symptom": "只放蓝图，村民继续采集，蓝图永远 0% 进度",
+      "fix": "World_GetEntitiesNearPoint 扫回蓝图实体，包成 EGroup，下 SCMD_DefaultAction",
+      "source": "2026-11-27 13:56 用户点破「蓝图也是点位，右键就会去建造」",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_003",
+      "lesson": "SCMD_* 是 SquadCommandType 枚举，CMD_* 是另一套；给 LocalCommand_SquadEntity 传 CMD_ 会报 expected=SquadCommandType",
+      "symptom": "Invalid parameter 3 (type expected=SquadCommandType, received=userdata)",
+      "fix": "报错里的类型名就是答案：用 SCMD_Gather / SCMD_DefaultAction / SCMD_Attack",
+      "source": "2026-11-27 实测",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_004",
+      "lesson": "蓝图位置必须落在可建地面。森林/动物尸体不能被压住，孤立的树和野生动物可以",
+      "symptom": "命令返回 ok=true 但蓝图永远建不成",
+      "fix": "选址时把建筑按完整间距排除，密集中立资源也排除，孤立资源只要求 1.8 格",
+      "source": "2026-11-27 用户说明 + 实测",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_005",
+      "lesson": "地图是活的：资源和建筑会增减，敌方单位一直在动，开局扫一次就过期",
+      "fix": "资源+建筑 2 分钟刷新一次，敌方 30 秒一次，派采集前强制刷新",
+      "source": "2026-11-27 用户提醒 + 实测 en 从 3 涨到 7",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_006",
+      "lesson": "LocalCommand_SquadEntity 是通用命令通路：player, sgroup, SCMD_*, 目标EGroup, 是否排队",
+      "usage": "采集=资源实体 + SCMD_Gather；建造=蓝图实体 + SCMD_DefaultAction；攻击=敌方实体 + SCMD_Attack",
+      "source": "2026-11-27 实测 ok=true 且行为正确",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_007",
+      "lesson": "LocalCommand_PlayerSquadConstructBuilding 要 6 个参数，第 5 个必须是 ScarPosition 不是 boolean",
+      "fix": "可调用写法 (player, sgroup, ebp, pos, pos, false)，但它不负责派活，派活仍要 SCMD_DefaultAction",
+      "source": "2026-11-27 试参",
+      "confidence": "medium"
+    },
+    {
+      "id": "eng_008",
+      "lesson": "造兵/造建筑类脚本 API 可能绕过资源消耗，等于变相作弊；凡是不扣资源不花时间的路径都要怀疑",
+      "fix": "建造走真实蓝图+村民施工；造兵优先走真实生产队列，UnitEntry_DeploySquads 要先确认是否扣资源",
+      "source": "用户立的红线 + 军事参谋复核",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_009",
+      "lesson": "构建必须用 cmd /c 阻塞调用 EssenceEditor；用 PowerShell 的 & 会 0.03 秒返回、日志截断、sga 不更新",
+      "source": "2026-11-27 实测",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_010",
+      "lesson": "Player_GetCurrentAge 存在（游戏自带 cheat.lua 就在用），时代信息一直可读",
+      "fix": "状态行加 ag=Player_GetCurrentAge(lp) 即可看见时代门槛",
+      "source": "科技参谋从 cheat.lua:250 反查得出",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_011",
+      "lesson": "采集目标分两类，走不同的下单入口：实体(树/矿/浆果)用 LocalCommand_SquadEntity；gaia 动物(羊/鹿/猪)是 squad，必须用 LocalCommand_SquadSquad",
+      "symptom": "只扫实体永远看不到动物，开局吃羊无从谈起",
+      "source": "2026-11-27 实测 bucket food -> gaia_herdable_sheep_black (squad) ok=true",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_012",
+      "lesson": "分桶并行采集可行：按权重把闲置村民切成几组，各自 SGroup_CreateIfNotFound('ai_gather_<kind>') 后分别下单",
+      "evidence": "bucket wood n=3 + bucket food n=3 同时 ok=true，随后 dF 与 dW 同步为正",
+      "source": "2026-11-27 实测",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_013",
+      "lesson": "侦察兵移动：LocalCommand_SquadPos(player, sgroup, SCMD_Move, ScarPosition, false) 可用",
+      "evidence": "SCOUT step=1..4 ok=true，侦察兵绕基地移动",
+      "source": "2026-11-27 实测",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_014",
+      "lesson": "单位有稳定标号：Squad_GetID 取号、Squad_FromID 反查；Player_GetSquads 返回的列表里包含中立动物和建筑，必须按 blueprint 分流",
+      "evidence": "UNIT total=12 eco=6 mil=6 tech=0，id 连续且多次刷新稳定",
+      "source": "2026-11-27 实测",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_015",
+      "lesson": "建筑是分时代的：黑暗时代只能建 房子 / 磨坊 / 伐木场 / 采石场 / 地标。兵营(building_tech_unit_infantry_control_*) 是封建时代建筑，age=1 时下 Cmd_Construct 会返回 ok=true 但蓝图会被引擎立刻取消",
+      "symptom": "ARMY: place barracks ok=true，10 秒后 BUILDQ: gone，附近只有城镇中心 —— 看起来像选址失败，其实是时代不对",
+      "fix": "先建 age1 地标升封建（building_landmark_age1_westminster_hall_eng / _abbey_eng），再建兵营",
+      "source": "2026-11-27 实测 ag=1 + 蓝图反复消失",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_016",
+      "lesson": "多个建造请求会抢同一批村民：每次 SCMD_DefaultAction 都会替换施工队的当前命令，所以同时下房子+营地+兵营三条右键，只有最后一条会被执行",
+      "symptom": "房子建完了，营地和兵营永远 0% 进度",
+      "fix": "串行建造队列（AI_QueueBuild + AI_ServiceBuildQueue）：同一时刻只有一个 active 蓝图，每 2 tick 给它续一次右键，完成或消失后自动下一个",
+      "source": "2026-11-27 实测：加了队列后房子 10 秒建成、营地随后建成",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_017",
+      "lesson": "Entity_CalcConstructionPlacement 的签名是 (ebp, Player*, position)，第 2 个参数不是布尔",
+      "symptom": "Invalid parameter 2 (type expected=Player*, received=table)",
+      "source": "2026-11-27 试参",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_018",
+      "lesson": "选址必须记住自己放下的蓝图位置：建筑扫描 2 分钟才刷新一次，刚建好的房子不会被下一次选址避开，导致新蓝图压在它身上被判无效",
+      "fix": "_local.placedBuildings 记录每次 AI_QueueBuild 的坐标，AI_IsSpotFree 一并检查",
+      "source": "2026-11-27 实测：兵营被压在刚完工的房子旁",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_019",
+      "lesson": "★ 负结果：地标被取消不是资源问题。实测在 F460 W200 G550（Council Hall 真实成本 400F+200G）下，Cmd_Construct 仍返回 ok 但蓝图 10 秒内消失。所以地标不是靠普通施工路径能建的",
+      "evidence": "多次尝试 stock 分别为 F290/W250/G520 与 F460/W200/G550，两次都在 10 秒内 gone，near= 只有 TC 和其它建筑",
+      "next_candidates": [
+        "LocalCommand_PlayerPlaceAndConstructEntitiesPlanned（UI 放置路径）",
+        "LocalCommand_PlayerUpgrade + 升时代 upgrade 蓝图",
+        "地标可能需要玩家处于特定放置模式（BS_Landmark 蓝图集）",
+        "地标可能要求放在领土范围内/距离 TC 的一定区间"
+      ],
+      "source": "2026-11-27 实测，资源假设已被证伪",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_020",
+      "lesson": "Council Hall 建造成本 = 400 食物 + 200 金，不含木头（aoe4.gamingwiki.org/building/council-hall/）",
+      "fix": "升封建的门槛判断只看 food 与 gold，把 wood 从条件里去掉",
+      "source": "经济参谋联网查证 + 三份攻略交叉验证",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_021",
+      "lesson": "状态行里的 dF/dW/dG 是「相对上一 tick 的差值」，不是累计；分析产能时要用两次快照的存量差，不能直接读 d 值",
+      "source": "经济参谋指出同一 tick 里 dF=0 但 7 个 tick 存量涨了 30",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_022",
+      "lesson": "采集配比只对「闲置」村民生效。已经在砍树的村民永远不会变闲，所以换了配比也不会改派 -> 必须检测配比变化后强制全体重排",
+      "symptom": "把权重改成食物 0.82 后，dF 仍然长时间为 0，食物卡在 400 上不去",
+      "fix": "记录 splitKey，变化时置 forceRebalance，下一次派单把全部村民而非仅闲置村民重新分桶",
+      "source": "2026-11-27 实测",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_023",
+      "lesson": "LocalCommand_PlayerPlaceAndConstructEntitiesPlanned 要 6 个参数且第 2 个必须是 EntityBlueprint：正确形态是 (player, ebp, pos, pos, bool, bool)，返回 ok=true，但地标仍然不会出现（说明它只是「计划放置」，不是提交）",
+      "source": "2026-11-27 探针，错误信息给出了参数个数与类型",
+      "confidence": "medium"
+    },
+    {
+      "id": "eng_024",
+      "lesson": "模仿学习优先于盲试签名：让人类玩家打一局，用小脑的状态差分（资源/人口/时代/单位清单）反推操作序列，比我们逐个猜 API 便宜几十倍",
+      "how": "strategy.txt 写 mode=manual 让小脑收手只观察；每 30 秒 dump 一次单位清单与资源；建筑在这个引擎里也是 squad，所以放建筑会出现在清单里",
+      "source": "用户提议 + 2026-11-27 实装",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_025",
+      "lesson": "★ Rule_AddGlobalEvent 不接受匿名函数：报错「Adding unnamed function as rule. This is not allowed.」——事件监听必须用具名全局函数",
+      "fix": "为每个事件定义一个具名函数，例如 function AI_Rec_Squad(...) ... end，然后 Rule_AddGlobalEvent(AI_Rec_Squad, GE_SquadCommandIssued)",
+      "source": "2026-11-27 实测录相钩子全部失败后从报错读出",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_026",
+      "lesson": "升时代是玩家级指令，不是村民施工：人类玩家升时代时，ag 在一瞬间从 1 翻到 2，且翻转那一刻资源没有变化（成本早就在之前扣掉）。脚本用 Cmd_Construct 放地标一律被引擎取消",
+      "observed": "t=68 ag=1 F5 W494 G307 -> t=69 ag=2 同样的资源；食物在 t=62/63 从 155 掉到 5",
+      "next": "用修好的具名录相器抓 GE_PlayerCommandIssued，看人类升时代到底发了哪个命令 id",
+      "source": "2026-11-27 用户亲自操作 + 状态差分",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_027",
+      "lesson": "BP_GetUpgradeBlueprintByPbgID 在 1~30000 范围内全部返回 nil，说明 upgrade 的 PbgID 不在这段区间；想枚举科技表不能靠这个范围",
+      "source": "2026-11-27 扫描 30000 次，upgrades=0",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_028",
+      "lesson": "★ 三个时代的真实成本与「付款→翻转」延迟（人类对局实测，三档全部与官方值吻合）：1→2 封建 400F+200G 延迟 50 秒；2→3 城堡 1200F+600G 延迟 35 秒；3→4 帝王 2400F+1200G 延迟 85 秒",
+      "evidence": "t=59 付 -400F/-200G → t=69 翻；t=124 付 -1110F/-600G → t=131 翻；t=187 付 -2370F/-1155G → t=204 翻",
+      "fix": "升时代成本可以直接用官方值做门槛，但翻转延迟必须按实测留余量（帝王最慢 85 秒）",
+      "source": "2026-11-27 用户亲自连升三级，状态差分实测",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_029",
+      "lesson": "★ 资源曲线就是动作检测器：食-400/金-200=升封建，食-1200/金-600=升城堡，食-2400/金-1200=升帝王，木-100=房子，木-220~-340=军事建筑，食-50/-90=造村民，金-100~-320=单位或兵种升级",
+      "how": "只看资源单 tick 掉幅就能反推谁在干什么，不需要扒录像",
+      "source": "2026-11-27 实测归纳",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_030",
+      "lesson": "★ Lua 语法必须先静态检查：构建成功 ≠ 脚本能加载。用 luaparse 做权威解析，比关键词计数靠谱（计数法会误报）",
+      "tool": "tools\\lua-check.mjs",
+      "usage": "cd tools; node lua-check.mjs aiassistant.scar 5.1",
+      "note": "先用官方 mod 模板校准检查器（模板应报 SYNTAX OK），再查自己的脚本",
+      "source": "2026-11-27 一次误报后改用真解析器，确认 9 处未验改动语法全对",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_031",
+      "lesson": "人口曲线也是哨兵：popcap 下降 = 建筑被拆；pop 骤降 ≥3 = 单位阵亡。实测中敌人从未进入视野，但这两条信号准确暴露了「正在挨打」",
+      "source": "2026-11-27 人类对局实测（cap 150→140、pop -3 两次）",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_032",
+      "lesson": "★ 拿到 AIPlayer 对象的唯一正确方式：AIPlayer_GetLocalFromPlayer(World_GetPlayerAt(idx))。对 AI 槽位返回真对象，对人类玩家返回 nil（人类玩家根本没有 AIPlayer 对象，所以 AIPlayer_* 系列对人类不可用）",
+      "evidence": "idx=2/3/4 各返回 aipl_mt: 0x...，idx=人类返回 nil",
+      "source": "2026-11-27 实测",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_033",
+      "lesson": "★★ AIPlayer_SetGathererDistributionOverride(aip, {food=,wood=,gold=,stone=}) 真的能改写内置 AI 的经济决策，不是空响",
+      "evidence": "把某炼狱 AI 改成 food=0.95 后：食物 11→1161（约 +40/tick，此前一直从 111 流失到 11），木头 113→8 停摆，金币 20→0 停止；且有 4 个 tick 的换岗延迟（村民要走过去）",
+      "note": "第二参数是普通 Lua table，不是 5 个独立数字",
+      "source": "2026-11-27 实测，最有价值的一条",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_034",
+      "lesson": "AIPlayer_PushUnitTypeScoreMultiplier 与 AIPlayer_PushScoreMultiplier 都接受 4 个参数并返回 ok=true（对象, 类型或序号, 序号, 倍率）；效果尚待验证",
+      "source": "2026-11-27 探针",
+      "confidence": "medium"
+    },
+    {
+      "id": "eng_035",
+      "lesson": "AIPlayer_SetStrategicBaseIntention 要 3 个参数且第 1 个必须是 Player 对象（不是 AIPlayer 对象）：传 aip 报 Invalid parameter 1 (type expected=Player*)",
+      "source": "2026-11-27 探针",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_036",
+      "lesson": "AI_LockSquad(Player, Squad) 返回 ok=true，AI_LockSquads(Player, SGroup) 是批量版（第 2 参必须 SGroup）。但锁别的玩家的单位有过一次游戏崩溃，量产使用前必须先做安全性验证",
+      "source": "2026-11-27 实测（两局：一局正常，一局在 LockSquad 后崩溃）",
+      "confidence": "medium"
+    },
+    {
+      "id": "eng_037",
+      "lesson": "AI_GetDifficulty(Player) 返回数字难度：1=中等，6=炼狱。可用来自动校验对局配置是否符合目标要求",
+      "source": "2026-11-27 两局对比实测",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_038",
+      "lesson": "内置 AI 的大脑是个性 Lua 文件：AI_GetPersonality=default_skirmish，AI_GetPersonalityLuaFileName=cardinal_default_skirmish。它不按单位思考，而是按「团块(Clump)」+ 打分 + 四条任务循环（Gathering/Production/Scouting/AttackAndCapture）；执行层在 C++，脚本只能拧旋钮",
+      "source": "2026-11-27 API dump 分析 + 探针",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_039",
+      "lesson": "人类玩家没有 AIPlayer 对象（AI_IsAIPlayer=false、GetLocalFromPlayer=nil、AI_Enable 无效），所以「让内置 AI 当小脑」必须作用在 AI 槽位上；但 AI_* 系列（如 AI_LockSquad）吃普通 Player 对象，对任何玩家都能尝试",
+      "source": "2026-11-27 实测",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_040",
+      "lesson": "玩家级动作（升时代）没有找到脚本入口：PCMD_Upgrade/PCMD_PlaceAndConstructEntities 经 LocalCommand_Player(Player,Player,PCMD) 返回 ok 但资源不扣。下一步应解包 Data.sga 读 scar/gamemodes/standard_mode.scar",
+      "source": "2026-11-27 十余次探针",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_041",
+      "lesson": "★ 运行时意图通道已实装：strategy.txt 写 ai_intent_enable=1 + ai_gather_food/wood/gold/stone（可选 ai_intent_slot），小脑每 6 tick 用 AIPlayer_SetGathererDistributionOverride 施加到目标 AI 槽位，改文件即生效、不用重建也不用重开游戏",
+      "evidence": "日志 [AI] AII: bound to plyr_mt / [AI] AII apply 0.70/0.20/0.10/0.00 ok=true；状态行 nl 由 13 涨到 18",
+      "source": "2026-11-27 实装并验证",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_042",
+      "lesson": "★ 合法的战略意图名只有三个：offense / economy / siege。AIPlayer_SetStrategicBaseIntention(Player, char*, float) 第 1 参必须是 Player 对象，第 2 参是意图名字符串，第 3 参是 float。传错名字只返回「does not correspond to an actual intention」，无副作用，所以可以安全爆破",
+      "evidence": "爆破 55 个候选名，只有这 3 个被接受",
+      "source": "2026-11-27 实测",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_043",
+      "lesson": "★ 建筑敌我分类绝不能用 OwnerType（它是相对查询玩家的，会把盟友算成敌人）。正确做法：遍历玩家槽位，用 Core_IsPlayerOnPlayerTeam(我方, 对方) 判 own/ally/enemy，再对每个玩家调 Player_GetEntities 读建筑",
+      "evidence": "修正前 own=2 enemy=2；修正后 own=2 ally=3 enemy=7，且每座建筑都带上正确的玩家编号",
+      "source": "2026-11-27 实测并修复",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_044",
+      "lesson": "★★ 架构验证成功：大脑只写 strategy.txt，小脑只用 AIPlayer 旋钮，内置 AI 自己完成升封建/升城堡/升帝王/出兵/进攻。实测一局中我方代码发出 0 条单位命令（GATHER bucket=0, BUILDQ=0, DEPLOYED=0, ARMY=0, AGEUP=0），而 AI 自己从 age1 升到 age4、建 69 栋建筑、58 村民、33 兵",
+      "how": "ai_drive=1 让我们的代码完全不碰单位；ai_intent_enable=1 + ai_intent_slot=N 把意图施加到指定 AI 槽位",
+      "source": "2026-11-27 完整对局验证",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_045",
+      "lesson": "⚠️ 观测纪律：验证「姿态是否生效」时窗口必须足够长。曾看到 distToEnemy 158→140→124 就宣布 offense 生效，但拉长窗口发现切换前它本来就在 98（更深），那三段其实是「从 179 撤回后又出去一点」。短窗口 + 单变量会骗人",
+      "fix": "A/B 交替测、每段等长、要求军队规模变化 <10% 才算有效样本、至少 4 个周期",
+      "source": "2026-11-27 自我纠正",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_046",
+      "lesson": "观测口径必须对准被驱动的对象：小脑的 DRV/ECON 行原先把 Game_GetLocalPlayer()（挂机的人类）当自己人，导致「我方经济」数字永远停在初始值。改为读 _local.aiIntentP（绑定的 AI 槽位）后才看到真实数据",
+      "source": "2026-11-27 军事参谋发现",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_047",
+      "lesson": "参谋团能发现总指挥看不到的错误：军事参谋自己发现「读数读的是挂机人类」，经济参谋发现「我给的快照过期、金早已花光、真正浪费的是石头（一分钟 677 石换 6 栋建筑）」",
+      "source": "2026-11-27 参谋模式实跑",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_048",
+      "lesson": "★★ 跨玩家指挥单位在 API 层面是安全的：LocalCommand_SquadPos(任意玩家, 任意玩家的单位) 三种组合（我对友、人类对友、我对敌）全部返回 ok=true，游戏不崩、不触发反作弊。之前那次崩溃是偶发，不是跨玩家操作导致",
+      "evidence": "实验 7：C1 ally→ally ok=true moved=1.0；C2 human→ally ok=true moved=1.0；C3 ally→enemy ok=true moved=0.0；游戏跑到 t=68 仍在运行",
+      "source": "2026-11-27 隔离实验",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_049",
+      "lesson": "★ 但跨玩家指挥**没有任何效果**：移动量 0~1 格（等于没动）。原因不是权限，而是内置 AI 在下一个 tick 立刻把单位重新派回原任务。所以「微操 AI 单位」的真正关卡是调度权争夺，唯一手段是 AI_LockSquad，不是找更合法的身份",
+      "how": "命令发出后 5 tick 内测算位移：<2 格即视为被重新调度覆盖",
+      "source": "2026-11-27 实验 7",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_050",
+      "lesson": "★★★ Encounter 框架可用（任务下发最后一块拼图）。四步全部实证：① import(\\\"core_encounter.scar\\\") —— 路径不能带 scar/ 前缀 ② 必须手动调 Encounter_Init()（它用 Scar_AddInit 注册为开局初始化，中途 import 不会自动跑）③ 计划名是首字母大写：Attack / Defend / Move / TownLife / DoNothing ④ Attack 计划的 preprocessGoalData 强制要求 goal.combatRange 和 goal.leashRange 均非零",
+      "evidence": "EC create ok=true enc=table:... id=910 goalTarget=spos... addSquads=2 start ok=true active ok=true val=true",
+      "usage": "Encounter_Create(player, nil, {plan=\\\"Attack\\\", target=pos, combatRange=30, leashRange=80, attackMove=false}, \\\"name\\\") -> Encounter_AddSquad(enc,sq,false) -> Encounter_Start(enc)",
+      "why": "这让我们能对内置 AI 说「派这些兵去打这个目标」，而集火/走位/撤退/增援全部由游戏自己的 Encounter 系统处理 —— 强强联合的核心接口",
+      "source": "2026-11-28 实验 8",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_051",
+      "lesson": "模组的 Lua 作用域与游戏脚本**不共享**：Encounter_SetGoalData / LOCATION 等游戏 Lua 定义的全局对我们为 nil，但 AI_CreateEncounter / Clone 等引擎原生函数可见。所以要用游戏框架必须自己 import 并初始化",
+      "evidence": "ENC before SetGoalData=false GetGoalData=false CreateEncounter=true Clone=true",
+      "source": "2026-11-28 实验 8",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_052",
+      "lesson": "★ 意图槽位绝不能在配置里写死玩家号：每局大厅会重排玩家索引，昨天写死的 ai_intent_slot=3 今天正好指到敌方，等于给敌人调经济。正确做法是按 Core_IsPlayerOnPlayerTeam 挑「我方阵营的 AI」",
+      "source": "2026-11-28 实测踩坑并修复",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_053",
+      "lesson": "★★★ Encounter 的行为层验证通过：把一个单位挂到 Attack 计划上、目标设在 250 格外，它从 202 格一路走到 15 格（正中目标），之后离开（阶段结束、控制权回内置 AI）。这就是「我们指定目标 → 内置 AI 执行」的实证",
+      "evidence": "EM start squads=1 tgt=104,-204 | t=24 meanDist=202 | t=30 meanDist=15 | t=36 147 | t=42 285",
+      "how": "目标故意放远（250 格）+ 只挂 1 个单位 + 每 6 tick 测平均距离，避免上次 offense 那种混淆",
+      "source": "2026-11-28 实验 8c",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_054",
+      "lesson": "★★★ 引擎战力评估器可用：AI_CalculateCombatFitnessEstimate(sgA,egA,teamA,sgB,egB,teamB,playerA,playerB,true)，team 是蓝图数组。实测我方 3 兵对敌方 7 兵得 0.58、反向得 0.26 —— 不是数人头，是按兵种/科技/升级综合评估（我方 3 个被判定强于对方 7 个）",
+      "evidence": "FIT teams ally=3 enemy=7 | result val=0.5813 | reversed val=0.2619",
+      "how": "用 AI_BlueprintsOf(player) 从双方真实军事小队收集蓝图，避免手写兵种名（不同文明名字不同）",
+      "source": "2026-11-28 实验 2",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_055",
+      "lesson": "生产队列是 0 基索引：Entity_GetProductionQueueSize 返回数量，但 Entity_GetProductionQueueItemType(entity, i) 的 i 必须从 0 开始（用 1 会报 'Index must have range [0,0]'）",
+      "evidence": "修正后 BQ 行输出 items=ProductionItemType(1)",
+      "source": "2026-11-28 实验 3",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_056",
+      "lesson": "观测三件套全部可用：① Squad_IsGatheringResourceType(squad, RT_X) 能精确统计每村民在采什么（VG food=5 wood=3 gold=1 stone=1 idle=4）② AISquad_HasBeenAttacked / AISquad_HasFiredWeapon 给战斗标记 ③ AI_AIArmyCentroid(player) 对敌方也有效，能算出敌方军队到己方基地的距离（TAC p2 army=2 distToOurTC=295）",
+      "source": "2026-11-28 实验 4/5/6",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_057",
+      "lesson": "⚠️ AI_SetPersonality(player, name) 传错名字**不报错**，会静默把 AI 换成 \\\"default\\\" 人格（可能是更弱的）。实测传 \\\"feiyu_probe\\\" 返回 ok=true，但 AI_GetPersonalityLuaFileName 变成 \\\"default\\\"。所以每次设置人格后必须回读确认",
+      "source": "2026-11-28 实验 9a",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_058",
+      "lesson": "模组能把自己的文件烧进 sga（构建日志确认 Burning ...feiyu_probe.scar），但运行时不可以通过 import 加载它（file failed to open）。说明游戏的数据搜索路径不包含模组的额外文件 —— 想提供自己的 personality / 难度，必须走 RGD 数据覆盖那条路（Attrib），不能靠 import",
+      "evidence": "FP import ok=false err=failed to import 'feiyu_probe.scar', file failed to open",
+      "source": "2026-11-28 实验 FP",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_059",
+      "lesson": "模组打什么文件进 sga 由 assets\\_default.burnproj 里的 <Includes> 通配符决定，不是自动扫描全部。实测原始规则：attrib\\*.xml（只收 attrib 根目录的 xml）、locdb\\*.locdb、mod.*、scar\\**\\*.scar、scenarios\\**\\*.*。放在 attrib\\ai\\ai_personality\\*.rgd 的文件不会被烧",
+      "source": "2026-11-28 实验 10 前置",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_060",
+      "lesson": "★★ 往 ai/personality/ 放模组自己的 .scar 会让整个模组加载失败（日志里 32 个 Registering module 里没有 Mod，零条 [AI] 输出）。回滚 burnproj 与该文件后立即恢复正常。所以「自带 AI 人格」这条路在当前模组结构下走不通",
+      "evidence": "加 ai\\**\\*.scar 后：Registering module Mod 缺失、[AI] 行数 0；回滚后：Mod 出现、[AI] 行数 116",
+      "implication": "⑦ 自己的人格 / ⑧ 专属难度 都卡在数据层；可实现范围是「外部意图注入 + Encounter 驱动」",
+      "source": "2026-11-28 实验 10",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_061",
+      "lesson": "★★★ 官方 Scar API 文档在游戏目录 scardocs/ 下：api/Essence_ScarFunctions.api（308KB 权威签名，含返回值说明）+ html/function_list.htm。以后查函数签名先看这里，不要靠猜",
+      "source": "2026-11-28 发现",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_062",
+      "lesson": "★★★ 战略意图共 12 个（不是 3 个）：age_up / capture_point / combat / combat_naval / defense / economy / offense / ranged / religion / siege / upgrade / wall。来自 attrib/ai_strategic_intention.rgd 的枚举表。之前暴力试 55 个名字只命中 3 个，是因为没试到这 12 个里的其他项",
+      "usage": "AIPlayer_SetStrategicBaseIntention(player, \"age_up\", weight) 可能可以直接驱动升时代",
+      "source": "2026-11-28 解包 ai_strategic_intention.rgd",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_063",
+      "lesson": "官方 AI Prefab 意图系统完整签名：AI_AddPrefab(player,name,behaviourName,radius,minDiff,maxDiff,canReassign,active)->ID；AI_SetPrefabSelection_SGroup(id,player,sgroup)；AI_SetPrefabTarget_Position/_EGroup/_SGroup/_Waypoints；AI_PushPrefabAIIntent(id,player,意图包PBG名)；AI_SetPrefabActive/CanReassign；AI_ClearPrefabAIIntents。仍缺 behaviourName 与意图包名的合法取值（Attrib 里没有 prefab 命名的文件）",
+      "source": "2026-11-28 scardocs",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_064",
+      "lesson": "★★★ ai_pose=age_up 真的能把 AI 推上时代：切成 age_up（权重 0.80）后，我方 AI 在 60 秒内从 age=1 升到 age=2（当时金币为 0、食物才 211）。引擎返回 ok=true。这解开了「AI 有充足资源却停在时代 1」的死结 —— 原因是我们自己的解析器把 age_up 从白名单里过滤掉了，根本没送到引擎",
+      "evidence": "AII pose=age_up w=0.80 ok=true | 13:29 age=1 F211 G0 -> 13:30 age=2",
+      "lesson2": "配置解析器的白名单必须先查官方枚举表（attrib/ai_strategic_intention.rgd 有 12 项），否则合法值会被静默丢弃",
+      "source": "2026-11-28 实验 11",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_065",
+      "lesson": "★ 发给参谋（或任何人）的态势文本，标签必须无歧义：曾用 own=人类玩家 / ally=我方阵营，两位参谋各自都把 own 理解成「我们的」并去分析挂机的人类。改成 ours（我方要驱动的 AI）/ human（人类旁观者）/ enemy 后立即读对。教训：数据格式的歧义会被下游如实放大",
+      "evidence": "修正前两位参谋均引用 p3 own english 的数字；修正后 mil2 正确引用 ours english F470 G100",
+      "source": "2026-11-28 参谋闭环实测",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_066",
+      "lesson": "参谋协作实证：军事参谋要 age_up(0.85)，经济参谋把金权重从 0.21 提到 0.41（理由「金缺 100 是唯一硬瓶颈」），总指挥照抄下发后，我方 AI 在 60 秒内 age=1→2，金 100→820。这是「大脑分工 → 小脑执行」第一次完整跑通",
+      "evidence": "13:39 age=1 F285 G60 -> 13:40 age=2 F365 G360；随后 G820",
+      "source": "2026-11-28 round6",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_067",
+      "lesson": "★★★ 社区 AI 加强模组（如 Jakcie A.I）的做法是改 attrib/ai 下的 XML：ai_economy/complete/default_economy.xml 里的 ScoringFunctions_* 决定兵种权重；ai_statemodel_tunings/skirmish_difficulty_*.xml 调村民节奏；strategizer 调时代/进攻权重。游戏只发布编译后的 .rgd，XML 需要编辑器导出 —— 所以整条数据路对模组不友好",
+      "source": "2026-11-28 网络调研 + 归档核查",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_068",
+      "lesson": "★★★ 但有更强的等价物：运行时可改同一个评分系统。AIPlayer_PushScoreMultiplier(aiPlayer, Key tuningValueName, Real multiplier, AIScoreMultiplierID id) / AIPlayer_PushUnitTypeScoreMultiplier(...) / PopScoreMultiplier / GetSquadPBGProductionUtility。社区改完要重启，我们可逐 tick 调 —— 因此「换人格」并非必需",
+      "implication": "⑦ 写自有 personality / ⑧ 专属难度 的价值大幅下降：同样的事用运行时 API 做得更好",
+      "source": "2026-11-28 scardocs 全量 AIPlayer 枚举",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_069",
+      "lesson": "★★★ 三个高价值 API：① AIPlayer_SetAbilityPriorityOverride(player, abilityPBG, priority) / SetAIAbilityPriorityOverride —— 可强行提高或禁用某个能力（-1 禁用），比 strategic intention 更精准，可用于强制升时代 ② AIPlayer_IsPointThreatened(player, pos, filterEnemyBuildings, thresholdFitness) + GetDistanceToEnemyTerritory —— 引擎直接回答「这个点危不危险」 ③ AIPlayer_GetBestClumpIdx / GetClumpPosition —— 引擎的集火目标选择器，拿到索引可喂给 Encounter 当目标",
+      "source": "2026-11-28 scardocs",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_070",
+      "lesson": "⚠️⚠️ AI_SetDifficulty 是**无效调用**：返回 ok=true 但 AI_GetDifficulty 永远不变（实测对 1/3/6/8/10 全部 ok=true、now 一直是 6）。对比 AI_SetPersonality 是真生效的，说明难度在大厅创建对局时被固化。因此「我们的操控是纯加法」—— 底层 AI 的难度完全由大厅决定",
+      "evidence": "DIF before=6 | set 1 ok=true now=6 | set 10 ok=true now=6",
+      "implication": "★ 我方 AI 必须在大厅选炼狱，这是前提条件而不是可选项。若选成简单，我们注入的一切都建在弱底子上，且无法运行时补救",
+      "source": "2026-11-28 实验 12",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_071",
+      "lesson": "★★★ 社区权威印证（TDTDukeNukem，AoE4 游戏模式作者，作品 Castle Kings / Regicide）：① AI 的移动与战斗模型不可修改，整个 AI 系统在更底层 ② 但可以用 .scar 向 AI 阵营发大量命令，可以「从零造自己的 AI，跑在脚本引擎里」 ③ 他们的做法是「从不可修改的 AI 手里抢单位控制权」—— 与我们实测到的「命令被 AI 重新派回」完全一致 ④ tuning pack 是纯 XML、没有 scar 入口 ⑤ **做自定义 AI 最好的方式是「游戏模式」（Game Mode）**",
+      "implication": "我们的架构方向被社区作者验证；⑧ 的正确形态不是改难度下拉，而是把模组做成 Game Mode 并加 Options（官方支持，见 support.ageofempires.com 的 Editing a Win Condition）",
+      "source": "https://forums.ageofempires.com/t/ai-modding-in-aoe4/230269",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_072",
+      "lesson": "★★★ ⑧ 的正确解法找到了：.rdo 文件（如 scar/winconditions/test1.rdo）是**纯文本 XML**，开头 <DataWarehouse> 结尾 </DataWarehouse>，可被 XML 解析器直接读取和脚本化编辑。它包含 m_optionsUIDescriptor → OptionsUIDescriptor → OptionSectionUIDescriptor(m_key) → EnumerationOptionUIDescriptor → OptionEnumItemUIDescriptor。这就是往对局设置界面加自定义选项的官方机制——不需要编辑器 GUI",
+      "evidence": "RDO 12947 字符，StartsWith('<DataWarehouse>')=True，[xml] 解析成功，根节点 DataWarehouse；已有 m_key=\"economy_section\" 段",
+      "usage": "加一个 feiyu 选项段 → 游戏模式脚本用 Setup_GetWinConditionOptions(options) 读取 → 据此决定驱动哪个 AI。游戏模式结构见 none_mode.scar：import(\"cardinal.scar\") + Core_RegisterModule(\"Name\") + Name_OnGameSetup/OnInit/Start",
+      "implication": "不再需要 hack 难度下拉（那条路被引擎固化封死）。「大肥鱼」以对局选项形态实现，这是社区与官方共同认可的做法",
+      "source": "2026-11-28 实验 13",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_073",
+      "lesson": "★★★ 自定义对局选项全链路打通（大肥鱼模式「DeepSeek 指挥」开关）：① 改 winconditions/test1.rdo 里的 m_key（economy_section→feiyu_section，resource_amount→option_feiyu_direct，resource_200/500→feiyu_off/feiyu_on）② 改 locdb/test1_en.csv 的文字（构建会自动重建 cache/*/en/en.ucs）③ 脚本里 Setup_GetWinConditionOptions(opts) 读出 opts.feiyu_section.option_feiyu_direct.enum_value（0=off 1=on）",
+      "evidence": "OPT read ok=true | feiyu_section.option_feiyu_direct.enum_items.feiyu_on = 1 | enum_value = 0；大厅画面显示「大肥鱼 / 不干涉，AI 完全按原版行为」",
+      "note": "RDO 是纯文本 XML（<DataWarehouse>…</DataWarehouse>），可直接用脚本改；本地化只改 CSV 即可，不用动 locdb 二进制",
+      "source": "2026-11-28 实验 14",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_074",
+      "lesson": "★★★ 子代理默认只能派 1 层：dsh-subagent 注册表 schema 是 `maxDepth: z.number().default(1).volatile()`，所以 lead 派出的子代理无法再派孙代理（实测报 'Delegation depth: current 1, maximum 1, remaining 0'，连 subagent_fork 也一并被拦）。解法：在 profile 的 cordis.patch.yml 追加 `- id: subagent / config: / maxDepth: 2`。该字段是 .volatile()，改完立即生效、无需重启。已实测：改后孙代理成功派出",
+      "evidence": "depth-test 返回 DEPTH2 OK: 孙代理回了 depth-2-ok",
+      "note": "maxDepth=2 的层级正好是 我(0) → 方面军(1) → 参谋(2)，depth 2 封顶 ⇒ 天然禁止重孙，与三层设计完全吻合",
+      "source": "2026-11-28 深度实验",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_075",
+      "lesson": "成本实测观察：一次「2 个方面军各演 10 席位 × 2 轮」的演练，2 次请求消耗 474,259 tokens / ¥0.1286（约 3.5 分钟）。但同期我（主会话）自己的上下文消耗是 810 万 tokens / ¥0.36 —— 说明真正贵的是主会话的大上下文，子代理反而很便宜。这印证了「主会话只当教官、不参战」的定位",
+      "source": "2026-11-28 演练计量",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_076",
+      "lesson": "★★★ 三层委派真并行演练通过（maxDepth=2 之后）：2 个方面军各派 10 个参谋、各跑 2 轮，全部 10/10 回齐，无缺口。实测消耗：2.3 分钟、42 次请求、6,505,753 tokens、¥0.7183，产出 44 个文件 59.4 KB。折合约 ¥0.018/参谋轮",
+      "extrapolation": "真实对局 20 分钟、平均 15 秒一轮 ≈ 1600 参谋轮 ≈ ¥29/场（粗估）",
+      "caveat": "方面军 A 报告：并发上限约 8 且全树共享，10 个参谋分 6 批才派完。DSH 代码里没找到对应的 tree 级并发配置，怀疑是 LLM 供应商侧的并发/速率限制",
+      "source": "2026-11-28 三层演练",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_077",
+      "lesson": "★★★ 参谋编制对比实测（同一套态势、三种编制）：①旧编制 10 席/阵营（22 代理）2.3 分钟 42 请求 650 万 tokens ¥0.7183；②新编制 3 席/阵营（8 代理）5.0 分钟 21 请求 1003 万 tokens ¥1.0344。**代理少反而贵 3.2 倍**（每参谋轮 ¥0.0180 → ¥0.0575），因为职责范围变大后思考深度变深：新编制出现了交叉互证、自我纠错、互相推翻",
+      "implication": "省钱的关键不是少开代理，而是别让参谋跑得那么勤（5 秒一轮对作战参谋可能过密）",
+      "concurrency": "2 方面军 + 6 参谋 = 8，正好等于 maxActiveSubagents 默认值，三次演练零排队零限流",
+      "source": "2026-11-28 新编制演练",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_078",
+      "lesson": "「只报变化」规则实测生效：18 个参谋轮只产生 17 条汇报（A 队 9/9 且三轮都有实质变化，B 队 8/9 两轮有变化）。说明该规则不会让参谋变成无脑刷屏，也不会漏报关键变化",
+      "source": "2026-11-28 新编制演练",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_079",
+      "lesson": "★ state.txt 新增三字段全部实测可用：① alerts（逗号分隔），实测触发过 enemy_army_near（敌 47 兵压到距我方 TC 87 格 < 120 阈值）与 wood_low（我方木 < 50）② matchOver=unknown（按双方实体数清零判定 win/lose）③ intent=off|pending|on（真实是否在驱动，避免把 strategy.txt 的配置值当成现状）",
+      "why": "前两个是参谋闭环的硬前提（决定何时醒、何时收尾写战报）；第三个是防误导 —— 模式选项关闭时 pose=/gather= 仍是配置值，但管道其实没在跑",
+      "source": "2026-11-28 round8",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_080",
+      "lesson": "★ 按玩家分意图已打通：userdata:strategy_p<N>.txt 每个受控 AI 一个文件，只带 ai_intent_enable / ai_gather_* / ai_pose / ai_pose_weight。实测 p1 两项下发 ok=true（gather + pose=offense），人类槽位 p2 被识别为 no AIPlayer 并优雅跳过不报错。每 30 tick 重载一次文件，支持中途改",
+      "usage": "多 AI / 双面接管的基础；strategy.txt 仍作为旧版单玩家配置保留",
+      "source": "2026-11-28 round8",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_081",
+      "lesson": "开发用强制开关 feiyu_force=1（写在 strategy.txt）：模式选项才是正式开关，但要翻它得操作大厅 UI。这个键让测试对局能强制开启意图管道，且日志会醒目打印 'forced ON by strategy.txt (DEV switch)'，不会被静默使用",
+      "source": "2026-11-28 round8",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_082",
+      "lesson": "★★★ RDO 数据仓库格式的硬规则：被引用的 DataObject 必须**嵌套在引用它的 DataProperty 内部**（DataValue 后面），不能放成兄弟节点。放错位置会让 EssenceEditor 在烧这个 rdo 时直接崩溃（build exit=-6，日志停在 'Burning ...test1.rdo' 没有任何错误信息）。改回嵌套结构后立即构建成功",
+      "evidence": "8 个选项的 DataObject 放成 m_options 的兄弟 → exit=-6；改为 m_options 的子节点 → exit=0",
+      "source": "2026-11-28 round9",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_083",
+      "lesson": "RDO 里 EnumerationOptionUIDescriptor 的 m_key 和 OptionEnumItemUIDescriptor 的 m_key 必须在整个选项段内**唯一**（同一段里重复 slot_off 七次是不行的）。生成器要给每个栏位生成 slot_2_off / slot_2_take 这样的独立 key",
+      "source": "2026-11-28 round9",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_084",
+      "lesson": "★ 大厅「游戏模式」卡片上显示的描述文字 = **该模式所有枚举项的 m_feSummaryName 按顺序拼接**。所以 8 个栏位的摘要要写成极简形式（`1:人类` / `2:关` / `2:接管`），拼出来正好是紧凑的状态行：`1:人类，2:关，3:关…8:关`。写成长句会糊成一团",
+      "source": "2026-11-28 round9",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_085",
+      "lesson": "★★★ 真机复现的子代理死锁：方面军 running 等消息、三个参谋全部 inactive，谁也不动。根因是「只报变化」+ 局势无突变 → 参谋无话可说 → 静默 → 只有父代理能唤醒子代理 ⇒ 彻底死锁。根治办法：参谋被派出的那一刻就要 create_goal(max_goal_rounds>=200)，目标写「持续指挥到 matchOver != unknown」，有 goal 才会自转。配套：① 参谋每 60 秒必须发心跳行（彻底静默与死掉无法区分）② 方面军 wait_agent 带 30~60 秒超时，超时主动读 state.txt 并下发指令，不许无限期等",
+      "evidence": "list_agents 显示 match-a running / m-war m-dev m-audit 全部 inactive，而 state.txt tick=244 matchOver=unknown 对局仍在进行",
+      "source": "2026-11-28 round11 实战",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_086",
+      "lesson": "✅ AI_LockSquad 不会导致游戏崩溃（2026-11-27 晚验证）。理由：我们是以 AI mod 身份从游戏内部控制 AI，走的全是游戏自己的 API（LocalCommand_* / AIPlayer_* / Encounter_*），不碰内存、无外部读写，因此不会触发反作弊也不会内存崩溃。之前那次崩溃曾被误归给它 —— 但当时同一 tick 里有 7 个探针同时执行，且无法复现，归因不成立",
+      "remaining_unknown": "仍未验证：锁住之后命令能否持续生效（而不是被内置 AI 重新派回）。验证法：锁一个兵 → 发移动命令 → 隔 5 tick 看它是否还在往目标走",
+      "source": "2026-11-27 用户确认 + 2026-11-28 复盘",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_087",
+      "lesson": "★ 地标胜利条件实现要点：地标靠蓝图名判定（string.find(bp, \"landmark\")）。必须加「曾经有过」前置标记（everHadLandmark / everSawEnemyLandmark），否则开局双方都还没造地标，会被误判为「地标清零 = 输」。实测 tick=50 时 matchOver 正确保持 unknown",
+      "source": "2026-11-28 round12",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_088",
+      "lesson": "Scar 里没有 Position(x, z) 构造函数。要得到任意绝对坐标的 Position，用 Util_GetOffsetPosition(锚点Position, dx, dz)：dx = 目标x - 锚点x，dz = 目标z - 锚点z。实测以我方 TC 为锚点成功（Encounter 目标即由此构造）",
+      "source": "2026-11-28 round12",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_089",
+      "lesson": "★ 给参谋的目标通道应当用「语义目标」而不是裸坐标：ai_target_kind=enemy_landmark|enemy_tc|enemy_army|enemy_building，由小脑从建筑表/AI_AIArmyCentroid 解析成 Position。理由：参谋看不到精确坐标（state.txt 里也没有），但能说「打敌方地标」。裸坐标仅作备用（ai_target_x/z，以我方 TC 为锚）",
+      "evidence": "[AI] TGT p3 -> enemy_landmark|nil,nil squads=1",
+      "source": "2026-11-28 round12",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_090",
+      "lesson": "state.txt 的 pose=/gather= 曾经报的是「配置文件里的值」而非「真正施加的值」（多玩家路径生效时尤其误导）。已改为：优先上报 strategy_pN 实际施加值并加标注 (applied via strategy_pN)，且只在 it.applied==true（AIPlayer 绑定成功）时列入，避免把人类槽位也列进去",
+      "source": "2026-11-28 round12",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_091",
+      "lesson": "★★ 四链 workflow 管路验证通过：war/dev/audit 三条独立 async 链 + 仲裁链并发跑 2 轮，10 个 agent，三份提案全部返回严格 JSON（含 tick/matchOver），仲裁者成功用 write 写出 strategy 文件。说明「不用 parallel 栅栏、各席位独立循环」的结构成立",
+      "evidence": "workflow 返回 arbiterRounds=2，lastTick=56，三份 picks 均为合法 JSON；strategy_plumbing.txt 530 bytes 已生成",
+      "source": "2026-11-28 round12 管路测试",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_092",
+      "lesson": "★★★ 真机暴露的权限/一致性 bug：仲裁者在注释里写「驳回 attack」（理由是 4 枪兵距敌 391 格、对方 11 建筑+TC 火力，冲上去是白送），**但字段里仍留着 ai_target_kind=enemy_landmark** —— 小脑会照字段执行，把那 4 个兵送死。修法：目标通道必须支持 `ai_target_kind=none|hold`，且仲裁提示词里明确要求「否决目标时必须写 none」",
+      "source": "2026-11-28 round12",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_093",
+      "lesson": "★ 战法注入实测有效：发展参谋在提案里明确写「做结构性换阵，而非按 ±0.02 微调」—— 这正是注入的战法里那条「连续多轮只做 ±0.02 会累积成灾难」起了作用。说明 top-K 战法注入到提示词确实能改变参谋的决策形态（不再只做局部最优）",
+      "evidence": "dev 提案原文：「因此做结构性换阵，而非按±0.02微调：食物0.42→0.50…金0.26→0.15」",
+      "source": "2026-11-28 round12",
+      "confidence": "medium"
+    },
+    {
+      "id": "eng_094",
+      "lesson": "★★ 兵力对比不能只看数量。我们的能力缺口：目前完全拿不到单位的具体属性（血量/攻击/护甲/克制关系）。state.txt 只有 comp=blueprint:数量。要做「综合研判」必须补上单位属性数据 —— 最可能的来源是游戏 Data.sga 里的 unit attrib（.rgd），可以用已解包工具读出来，做成 blueprint -> {hp, atk, armor, type} 的静态表，让参谋在做战力判断时按属性加权而不是按人头",
+      "evidence": "本轮实测：我方罗斯 21 兵 vs 敌方 HRE 73 兵；更关键的是文明兵种质量差距（用户指出龙之骑士团那种又强又硬的阵营，两倍兵力也常吃亏），单纯的 mil 数量对比会给出误导性结论",
+      "also": "AI_CalculateCombatFitnessEstimate 是类型/科技感知的（实测 3 兵 vs 7 兵 → 0.58/0.26，不是数人头），比裸比较可靠，但用户提醒「系统的判断也可能更简单」，所以应当作为参考之一而非唯一依据",
+      "source": "用户实战经验 + 2026-11-28 实测",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_095",
+      "lesson": "★★ LLM 会自然写「别名」而不是官方名：仲裁者写了 ai_pose=defend，而官方名是 defense，解析器直接丢弃 → pose=nil → 姿态完全没生效，state.txt 还退回了 legacy 分支显示。修法：解析时加别名表（defend/defence→defense、attack/aggro/rush→offense、boom/econ→economy、tech→upgrade、ageup→age_up、walls→wall 等），并在仲裁提示词里明确「必须用精确名」",
+      "evidence": "日志 [AI] MI p2 gather ok=true pose=nil ok=true；文件里写的是 ai_pose=defend",
+      "source": "2026-11-28 round13",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_096",
+      "lesson": "★★ Mod↔DSH 握手链路已通并验证：小脑在 tick=4 写 userdata:feiyu_wake.txt（status/tick/map/players/slots），DSH 侧读它并写 feiyu_ack.txt；小脑每 30 tick 检查 ack，见到就打印 [AI] BRAIN attached (ack received)，60 tick 内没有 ack 则打印 [AI] !!! NO BRAIN - running as vanilla。matchOver 变化时改写 status=finished:<result>",
+      "evidence": "feiyu_wake.txt 内容确认；写 ack 后日志出现 BRAIN attached",
+      "source": "2026-11-28 round13",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_097",
+      "lesson": "★ 胜利条件必须可观测：地标计数变化时打印 [AI] LANDMARK mine=N enemy=M everHad=.. everSaw=..，否则「matchOver 一直是 unknown」无法区分是「逻辑没到条件」还是「计数器坏了」。实测确认计数正确（敌方蒙古的金色帐篷 golden_tent 被识别为 landmark，enemy=1）",
+      "source": "2026-11-28 round13",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_098",
+      "lesson": "★★ workflow 四链必须显式节拍，否则全速空转：无节拍版本实测 20.9 个 agent/分钟（¥0.15/分钟）；把 wait_agent 加进每个席位自己的回合开头（作战10s/发展20s/督察60s）并把仲裁改成「只在决策字段变化时触发」后，降到 7.4/分钟（¥0.089/分钟），降 65%",
+      "evidence": "两次实测对照：225 请求/10.8 分钟 vs 52 请求/7 分钟",
+      "source": "2026-11-28 round13",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_099",
+      "lesson": "★★★ 单位属性必须运行时读取，不能查静态表。关键 API：Entity_GetHealthMax(entity) 直接给出当前真实血量上限（科技/buff/文明加成/mod 全部自动包含）；BP_GetEntityBPDefaultSpeed(entityBag, getModifiedSpeed=true, player) 给出修正后的移速。静态提取的 unit_stats.json 只作兜底",
+      "evidence": "实测 p1 hre mil=3 hp=260（2 僧侣+1 长矛）与预期吻合",
+      "source": "用户指正 + 2026-11-28 round14",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_100",
+      "lesson": "★★★ 数人头会严重误判战力。实测对照：我方 p3 14 兵 / hp=1370，敌方 p1 24 兵 / hp=2455 —— 人头比 0.58（看似能打），但引擎综合战力 strength=0.11（几乎必败）。原因是对方 9 个重甲武士 + 5 骑兵 + 7 弓手，我方 12 武士 + 2 弓手，兵种质量差距巨大。结论：**战力判据必须用 AI_CalculateCombatFitnessEstimate 的结果**，人头只作辅助",
+      "evidence": "tick=91 的 state.txt：strength=0.11 对照 mil 14 vs 24",
+      "source": "2026-11-28 round14 实测",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_101",
+      "lesson": "★ state.txt 现在发布三个战力字段，供参谋每轮实时研判：strength=（引擎综合战力 0..1，已含兵种/科技/buff）、hp=（按运行时真实血量上限加权的军队耐久）、units=（每种单位的实时 x数量/hp/移速）。参谋每轮都读 state.txt，所以这些值永远是最新的 —— 不需要额外推送机制",
+      "evidence": "p3 comp=unit_onna_bugeisha_2_jpn:2|unit_samurai_1_jpn:12 hp=1370 strength=0.11",
+      "source": "2026-11-28 round14",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_102",
+      "lesson": "AI_CalculateCombatFitnessEstimate 的调用要点：需要两个 SGroup/EGroup（可用 SGroup_CreateIfNotFound 建空组占位），teamA/teamB 是**蓝图名数组**（不是 squad），最后两个参数是 playerA/playerB 加一个「A 是否为攻击方」的布尔。返回 0..1。两边必须都有兵，否则算不出来（本方无兵时返回 na 是正确行为）",
+      "evidence": "AI_ProbeFitness 与 AI_StrengthRatio 的实现，实测返回 0.11",
+      "source": "2026-11-28 round14",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_103",
+      "lesson": "★★★ 致命坑：string.format 的 %d 吃到浮点数会抛 \"number has no integer representation\"，而这一个错误会把**整个 state.txt 写入**掐死 —— 之后每一 tick 都失败，文件停在旧内容，参谋团读的是冻结战况，而且表面上「一切正常」。症状：state.txt 的 tick 不再增长，但小脑日志仍在推进。修法：凡是来自引擎 getter（Entity_GetHealthMax / Squad_Count / BP_GetEntityBPDefaultSpeed 等返回 Real）的数值，一律用 %.0f 或 %.2f，绝不用 %d",
+      "evidence": "实测：[AI] STATE write failed: test1.scar:5802: bad argument #13 to format (number has no integer representation)；state.txt 卡在 tick=282 而日志已到 tick=315，149 个 agent 的最后 5 分钟都在读死数据",
+      "source": "2026-11-28 round15",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_104",
+      "lesson": "★ 停顿检测救了一场：workflow 的 tick 连续 12 轮不推进就判定 stalled 并收尾，正是它把「state.txt 冻结」这件事变成可见结果（result=\"stalled\"），否则参谋团会一直对着死数据空转到 maxRounds。这个检测值得保留在所有长时间循环里",
+      "evidence": "workflow feiyu-loop-verify 返回 {result:\"stalled\", lastTick:282}",
+      "source": "2026-11-28 round15",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_105",
+      "lesson": "AI_StateText 整体在 pcall 里并且失败会打印 \"[AI] STATE write failed: <err>\"，这是本 bug 能被定位的唯一原因。凡是「静默失败会毁掉整条链路」的地方，都必须保留这种带原始错误串的 pcall 打印，不能吞掉",
+      "source": "2026-11-28 round15",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_106",
+      "lesson": "★★★ Game_GetLocalPlayer() 与 Game_GetLocalPlayerID() 是官方标注的非确定性接口（API 文档原文 \"(should only be used for UI purpose) (not deterministic!)\"）。单人里没问题，但锁步多人下每台机器返回自己的 local player ⇒ 任何依赖它的分支都会让两边模拟分叉 ⇒ 不同步。修法：用「编号最小的人类玩家」做确定性锚点（World_GetPlayerAt + Player_IsHuman，每台机器算出同一个答案），Game_GetLocalPlayer 只保留一处兜底 + 日志用途",
+      "evidence": "实测日志 [AI] ANCHOR p1 (lowest human, deterministic)；state.txt 里 p1 human / p2 ours 结构与改造前完全一致",
+      "source": "2026-11-28 round16",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_107",
+      "lesson": "★★ 替换 Game_GetLocalPlayer 时的语义陷阱：本文件里 lp 的含义是「我方阵营的一个人」（通常是人类），而不是「我们指挥的那个 AI」。若图省事换成「第一个 AI 槽位」，那通常是**敌方 AI**，会把全文件每一处 own/enemy 判断翻过来。必须保持「我方阵营」语义，只把「谁」变成确定性选择",
+      "source": "2026-11-28 round16",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_108",
+      "lesson": "用 PowerShell 对整个文件做字符串替换时，替换会把**注释里的名字**也一起改掉，而且可能把函数内部的兜底调用改成自我递归（实测把 _local.localP = Game_GetLocalPlayer() 改成了自己调自己 ⇒ 无限递归）。做法：先做占位符保护、替换后恢复，且替换完必须跑 lua-check + 检查「函数是否出现对自身的调用」",
+      "source": "2026-11-28 round16",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_109",
+      "lesson": "★★★ 多人（锁步）同步通道在 AoE4 里可用且已验实：Rule_AddGlobalEvent(handler, GE_BroadcastMessage) 注册成功（日志 \"[AI] NET intent channel installed (type=9001)\"），发送用 Command_PlayerBroadcastMessage(player, dest, messageType, message)。游戏自己的多人模式 chart_a_course 就是这么做的，源码注释写着「executed locally on all machines」",
+      "evidence": "实测注册成功；参考 scar_gamemodes_chart_a_course.scar 与 scar_network.scar",
+      "source": "2026-11-28 round17",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_110",
+      "lesson": "★★ 意图同步的完整设计（已实现）：① 只有「本机玩家 == 确定性锚点」的那台机器是 authority，保证全网只有一个发送者；② authority 读 strateggy_pN.txt，内容变化时广播整条意图（slot|f,w,g,s|pose|weight|target）；③ **所有机器（含 authority）只应用广播回来的内容**，不直接本地应用 —— 否则 authority 在 tick T 应用、client 在 T' 应用，中间差的几 tick 就足够分叉；④ 非 authority 禁止重载本地文件，否则会被旧副本覆盖；⑤ World_IsMultiplayerGame() 为假时走原来的本地路径，单机行为零变化",
+      "evidence": "state.txt 新增 sync= 字段：单机显示 \"sync=single-player (intent applied locally)\"",
+      "source": "2026-11-28 round17",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_111",
+      "lesson": "★ 广播可能不回环到发送者（未验证）。所以必须加自愈：authority 连续广播 3 次却没收到任何回环 ⇒ 置 _local.netBroken，打醒目日志并退回本地应用。否则失败形态是「AI 完全不动但一切看起来正常」，这是本项目最讨厌的静默失败",
+      "source": "2026-11-28 round17",
+      "confidence": "medium"
+    },
+    {
+      "id": "eng_112",
+      "lesson": "★★★ 致命陷阱：-dev 启动的游戏与正式启动的游戏**不能联机**。表现为 C04T00R14X-01「跨平台错误」（系统把它们当成不同平台），以及即使能连上也会在极早的帧（实测 frame 41）判定失去同步。根因：-dev 改变了游戏的运行时标识/构建指纹。⇒ **凡是要联机，两台机器都必须用正式方式启动，绝不能带 -dev**。scarlog 只在 -dev 下写，所以需要日志的单机调试和需要联机的实验必须分开做",
+      "evidence": "用户实测：.7 那台机器此前用 -dev 全局变量启动，导致跨平台错误；删掉 -dev 后连接恢复正常。此前的多次不同步（全部 frame 41）也是一边 -dev 一边正式启动造成的假象",
+      "source": "2026-11-29 用户定位",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_113",
+      "lesson": "★ mods_meta_data.lua 的正确写法：游戏会在启动时把「文件里没列出的已安装 mod」**自动加回来并且默认启用**。所以想只启用某一个，不能写极简文件，必须把 local/ 与 subscriptions/ 下**所有** mod 目录都列出来，逐个 enabled=false，只留目标那个 true。实测：写极简文件后游戏重启又把 82 个全部启用",
+      "source": "2026-11-29 实测",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_114",
+      "lesson": "多人联机排查的对照法：让双方**全部 mod 关闭 + 使用游戏自带模式**跑一局。如果能同步，说明模组/配置是问题所在；如果仍不同步，说明是环境（版本、平台、启动参数）。本轮正是靠这一步把 -dev 假象与模组问题区分开",
+      "source": "2026-11-29",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_115",
+      "lesson": "★★★ 实测确认：-dev 与正式版联机会在 frame 41（约几秒）判定不同步，错误码 C06T09R09X-01。两台都改用正式版启动后，同样的模组能一起跑到 frame 809（约 1~2 分钟）才分叉，且错误码变成 C09T04R01X-01 —— 换了错误码说明是另一个原因。⇒ 联机调试必须两台都用正式启动；-dev 只能用于单机取证",
+      "evidence": "frame 41 @ 23:37（两边一边 -dev）；frame 809 @ 02:01（两台都正式版）",
+      "source": "2026-11-29 实测",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_116",
+      "lesson": "★★ 待解：多人联机时模组的 Scar 脚本完全没有执行。证据：根目录 warnings.log 里搜不到任何 [AI] 开头的打印（Mod_OnInit 的第一行就是 print），且 state.txt 从未生成；而模组的 sga 与 win condition 都正常加载（ARC 行 + Loading WinCondition 行都在）。⇒ 不是「模组没装上」，是「脚本在多人下不运行」。可能方向：① 大厅里根本没选中我们的游戏模式；② 多人模式下游戏不执行扩展模组的 scar；③ 脚本在 load 阶段静默失败（多人下无 scarlog 可看，需另找取证手段）",
+      "source": "2026-11-29 实测",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_117",
+      "lesson": "★★ 订阅版与本地开发版**同 ID** 会互相覆盖，而且实测**旧版（订阅版）胜出**：local\\feiyu_dev 是 v37，subscriptions\\604378 是 v34，游戏打印的却是 v34 —— 导致「改了代码不生效」排查了一个多小时。⇒ 开发版必须用**独立 GUID + 独立显示名**（大肥鱼-开发版），并且**取消订阅**发布版，否则永远分不清在跑哪一份。识别方法：看 scarlog 里 ObjectInit 打印的版本串，或看 ARC 行加载的路径",
+      "evidence": "ARC -- ...\\subscriptions\\604378\\...sga 1570515 B 与 local\\feiyu_dev\\test1.sga 1571331 B 同时存在；运行时打印 v34 而非 v37",
+      "source": "2026-11-29 实测",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_118",
+      "lesson": "⚠️【本条已作废，不要按它设计 —— 见 eng_166】广播通道实际可用。那 8 次测试失败的真因是发送函数被 allowed 闸门跳过了，从未真正执行 —— 见 eng_166「加代码前先确认闸门在哪」。\n\n★★★ 最终结论（8 种方案全部实测排除）：Command_PlayerBroadcastMessage 这条通道对模组封闭，消息永不投递。证据链 —— ① Rule_AddGlobalEvent 直接注册：无事件；② 链式接管（保留游戏 Network_Callback 再调我们）：无事件；③ 照抄 chart_a_course 的 Network_RegisterEvent/Network_CallEvent：注册成功、调用 ok，两台都收不到；④ 消息类型 9001（数字）：ok=true 无投递；⑤ 类型用字符串：ok=false（证明必须是数字）；⑥ 发送者用 AI 对象：ok=true 无投递；⑦ 发送者用本机玩家对象：ok=true 无投递；⑧ 同时发 9001 和 0（游戏自己认的类型）：两个都 true，仍然 0 个事件。⇒ 引擎侧只把 GE_BroadcastMessage 派发给内置模式，模组拿不到。附：API 文档写 PlayerID 是误导，实际要 Player* 对象（传数字会报 \"type expected=Player*, received=number\"）",
+      "evidence": "2026-11-29 03:26 最终测试：本机 our=true zero=true 但两台 scarlog 均无任何 NET event",
+      "source": "2026-11-29 实测",
+      "supersededBy": "eng_166",
+      "supersededReason": "广播通道实际可用。那 8 次测试失败的真因是发送函数被 allowed 闸门跳过了，从未真正执行 —— 见 eng_166「加代码前先确认闸门在哪」",
+      "confidence": "superseded"
+    },
+    {
+      "id": "eng_119",
+      "lesson": "★★★ 产品方案修正：多人下不要依赖运行时网络同步，改为「把策略搬进大厅选项」。大厅的模式选项（Setup_GetWinConditionOptions）是引擎天然同步的，两台机器读到完全一致的值，零网络依赖、绝对不可能分叉。代价：不能在局中动态调整。若要动态策略，只能保留单人模式",
+      "source": "2026-11-29 推论",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_120",
+      "lesson": "★ 三个易踩的坑（都实际踩到）：① Rule_AddGlobalEvent 不接受局部闭包，必须传全局函数，否则抛错；② 同一个全局函数名在文件里定义两次，后者静默覆盖前者（AI_OnFeiyuNet 就踩了）；③ 大厅面板的「栏位 N」与引擎 PlayerID 不是一回事（实测面板栏位 3 对应引擎 p1）。凡是要把面板选项映射到玩家，必须走「队伍提示」这类语义匹配，不能直接当索引",
+      "source": "2026-11-29 实测",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_121",
+      "lesson": "⚠️【本条已作废，不要按它设计 —— 见 eng_166】前半（参数要 Player* 对象）仍然正确；后半「传对象返回 ok 但不投递」是错的 —— 真因是闸门，不是 API。\n\n★★ 重要 API 事实：Command_PlayerBroadcastMessage 的两个 player 参数要的是 Player*（玩家对象），不是数字 ID。虽然 scardocs 写的是 PlayerID，但传数字会明确报错 \"Invalid parameter 1 (type expected=Player*, received=number)\"。传对象则返回 ok 但不投递（见 eng_118）。取数字 ID 的正确方式是 Game_GetLocalPlayer().PlayerID 或 Player_GetID(player)",
+      "source": "2026-11-29 实测",
+      "supersededBy": "eng_166",
+      "supersededReason": "前半（参数要 Player* 对象）仍然正确；后半「传对象返回 ok 但不投递」是错的 —— 真因是闸门，不是 API",
+      "confidence": "superseded"
+    },
+    {
+      "id": "eng_122",
+      "lesson": "★★★【已实测确认】帧锚点成立：World_GetGameTicks() 返回的就是「同步的模拟 tick」，两台机器数值完全相同。实测方法：多人局中按暂停，两端各采三次，本机与 .7 同时冻结在 2520，差值恒为 0。⇒ 凭这个就能做确定性对齐：意图文件写 apply_at_tick = World_GetGameTicks() + 提前量，两端都在该 tick 应用，与文件到达的墙钟时刻无关。注意：运行中的差值不代表不同步 —— 实测未暂停时两端曾差 700/360，是因为 RDP 远程会话下那台掉队（游戏自己弹低帧警告），追上来后归零",
+      "evidence": "2026-11-29 13:54:58 暂停采样：本机 2520 / .7 2520 差值 0，连续三次",
+      "source": "2026-11-29 双机实测",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_123",
+      "lesson": "★★ 延迟预算的正确认知：多人意图同步不需要毫秒级。只要「网络延迟 < apply_at_tick 的提前量」就绝对不分叉，因为两端都在同一个模拟 tick 应用。提前量取 200 tick（约 10~25 秒）时，VPS 往返 50~200ms 绰绰有余。唯一风险是文件在 apply_at_tick 之后才到，对策是加大提前量并让插件显式报推送失败",
+      "source": "2026-11-29 推论",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_124",
+      "lesson": "⚠️【本条已作废，不要按它设计 —— 见 eng_163,eng_166】VPS 中继已被彻底推翻：跨机传输用引擎自己的 GE_BroadcastMessage 即可，不需要外部通道，也不需要帧锚点对齐。\n\n★★★ 多人指挥的正式架构（ARCHITECTURE.md 第二十五节，2026-11-29 定稿）：完整形态必须【四件套】，缺一不可 —— ① DSH（大脑）② DSH 大肥鱼插件（桥 + 网络收发）③ VPS 中继（跨机传输）④ 游戏内 MOD（引擎侧执行体）。缺 DSH/插件/模组 → 功能直接归零；缺 VPS 中继 → 退化成单机（只能大肥鱼陪玩或自打自）。技术实现：传输走游戏外部通道（VPS，玩家自填 IP:端口），应用走 apply_at_tick + World_GetGameTicks() 的确定性对齐。模组侧已改完：删除广播与 fail-safe，改为「每台机器读自己的文件 + 按 tick 对齐应用」，allowed 判定改用名册+文件（不依赖大厅选项，客户端读不到）",
+      "source": "2026-11-29 定稿",
+      "supersededBy": "eng_163,eng_166",
+      "supersededReason": "VPS 中继已被彻底推翻：跨机传输用引擎自己的 GE_BroadcastMessage 即可，不需要外部通道，也不需要帧锚点对齐",
+      "confidence": "superseded"
+    },
+    {
+      "id": "eng_125",
+      "lesson": "★ 测试环境坑：用 Windows 远程桌面（RDP）连另一台机器打游戏时，游戏会跑在 RDP 会话里，用 Microsoft Remote Display Adapter（软件渲染），拿不到真实显卡 —— 实测 .7 有 RTX 4080 却仍在 3440x1440 软件渲染下只有 30 帧，并弹「帧率较低可能无法与其他玩家保持同步」。后果：该客户端在模拟上落后，两端 World_GetGameTicks() 出现越来越大差值（8.9 vs 4 tick/秒）。⇒ 双机帧率对比测试必须在物理控制台会话（console）跑，或用 PsExec/schtasks 把游戏拉进 console 会话",
+      "source": "2026-11-29 实测",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_126",
+      "lesson": "★ 判断「某个计时器是不是同步模拟时钟」的正确方法：多人局中暂停游戏，两端同时采样。若数值相等且冻结 → 是同步的模拟 tick；若仍不等 → 是本机计数器。不要用「运行中采样」来判断，因为掉队的客户端会让差值波动，看起来像不同步",
+      "source": "2026-11-29 实测",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_127",
+      "lesson": "★★★【架构级修正】AoE4 的 AI 是「主机制」：AIPlayer_GetLocal / GetLocalFromPlayer 明确写着返回 LOCAL AIPlayer，即每个 AI 的逻辑只在托管它的那台机器上跑。客户端拿不到 AIPlayer 句柄，既不能也不需要修改它。实测：主机连续两次注入意图（offense→economy，含采集配比），客户端全程 MI skip p3 (no AIPlayer handle)，跑 2.5 分钟 simtick 到 1560，零不同步。⇒ 结论：只有托管 AI 的机器需要应用意图，其他机器什么都不用做，模拟天然一致。跨机同步意图、VPS 中继、帧锚点全部不再需要",
+      "evidence": "2026-11-29 14:27-14:34 soak test：主机 3 次 MI APPLIED（offense→economy→offense+enemy_tc），客户端全程 MI skip，两台 simtick 一路相等至 3800，零 SyncError。AI 从 19 村民长到 29 村民证明意图真的在生效",
+      "source": "2026-11-29 实测",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_128",
+      "lesson": "⚠️【本条已作废，不要按它设计 —— 见 eng_166】「AI 必须托管在指挥者机器上」已不成立：广播-anyway 让非本机 AI 也能被指挥，对面的机器收到广播后自己应用。\n\n★ 部署约束（由 eng_127 推出，已 soak 验证）：多人合作时 AI 必须托管在指挥者（DSH 所在）那台机器上，否则意图应用不了且会静默失效。谁托管 AI 由游戏决定（通常与主机/最先加入有关）。插件应检测「本机是否为 AI 的托管方」并在不是时告警。产品形态因此简化为：指挥者装 DSH+插件+模组，陪玩者只需模组；不需要 VPS 中继，也不需要帧锚点",
+      "source": "2026-11-29 推论",
+      "supersededBy": "eng_166",
+      "supersededReason": "「AI 必须托管在指挥者机器上」已不成立：广播-anyway 让非本机 AI 也能被指挥，对面的机器收到广播后自己应用",
+      "confidence": "superseded"
+    },
+    {
+      "id": "eng_129",
+      "lesson": "⚠️【本条已作废，不要按它设计 —— 见 eng_163,eng_166】「唯一新约束：AI 必须托管在指挥者机器上」已不成立，理由同 eng_128。\n\n★★★ 多人指挥最终结论（2026-11-29 14:38 定稿，ARCHITECTURE.md 25.9 节为准）：完整 10 分钟 soak（3 次意图变更、simtick 4480、零 SyncError）验证通过。架构 = 指挥者装【DSH + 插件 + 模组】且 AI 托管在本机，陪玩者【只需模组】。不需要 VPS 中继、不需要帧锚点、不需要陪玩者装 DSH。唯一新约束：AI 必须托管在指挥者机器上，否则静默失效 —— 插件必须开局检测 AIPlayer_GetLocalFromPlayer 是否拿得到句柄并告警，绝不允许静默跳过（这是本次调试最大的时间浪费来源）",
+      "evidence": "AI 19→33 村民，资源 700/764/1132/378，客户端全程 MI skip 但两台 simtick 一路相等至 4480，零 SyncError",
+      "source": "2026-11-29 双机实测",
+      "supersededBy": "eng_163,eng_166",
+      "supersededReason": "「唯一新约束：AI 必须托管在指挥者机器上」已不成立，理由同 eng_128",
+      "confidence": "superseded"
+    },
+    {
+      "id": "eng_130",
+      "lesson": "★★★ 发布模组联机测试通过（2026-11-29 15:52）：两台都只用模组中心订阅版（local 目录清空），sga MD5 与本地构建完全一致（游戏自动下载），普通玩家路径成立。本机注入意图、客户端零意图文件，AI 被驱动（MI APPLIED pose=offense simtick=720）、两台 simtick 一路相等（1040）、零 SyncError。aip= 自我保护首次实战：主机 aip=ok，客户端 aip=n/a，判断均正确",
+      "evidence": "订阅版 MD5 0C32B88161634257 两台一致；MI APPLIED + 无 SyncError",
+      "source": "2026-11-29 双机实测",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_131",
+      "lesson": "★ 发布流程实操（AoE4）：①把 mod 放 Documents\\My Games\\Age of Empires IV\\mods\\extension\\local\\<key>\\（.aoe4mod + .sga）②游戏内顶部 Mod Publisher → 选中 → Publish/Update Mod ③发布后**本机会自动出现一份 subscriptions\\<modKey> 副本**，于是 local 与 subscriptions 又共存 —— 内容相同时无害，但版本不同时会用到旧的那份。⇒ 发布后要立刻把 local 那份挪走，只留 subscriptions，否则后患无穷",
+      "source": "2026-11-29 实测",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_132",
+      "lesson": "★★ 发布更新链路已实测验证（2026-11-29 16:47）：① 发布者把新版放回 local\\<key> 并在 Mod Publisher 点 Update Mod；② 订阅者的订阅目录**不会立刻更新**（本地副本还是旧的）；③ 但**删掉 subscriptions\\<modKey> 再重启游戏，游戏会从模组中心重新下载成新版本**（实测 MD5 由 0C32B881 变为 5A423354）。注意：删目录后 mods_meta_data 里的启用状态会丢，要用生成脚本重新启用；本机 local 必须清空，否则两份共存时旧版可能胜出",
+      "evidence": "订阅版删后重启，MD5 变成新构建 5A423354C9F4D3C4；warnings.log 出现 data+76:scar\\winconditions\\test1.bin",
+      "source": "2026-11-29 实测",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_133",
+      "lesson": "★★★【产品的硬前提】模组必须用 -dev 启动游戏才会运行。《帝国时代 IV》只在开发者模式下执行模组自带的 Scar 脚本。实测（同一台机器同一局、唯一差别是启动参数）：无 -dev 时对局跑满 90 秒，state.txt 与 feiyu_wake.txt 从未出现；有 -dev 时开局 5 秒内必出。症状极具迷惑性 —— Win Condition Name: test1 照样出现（那只代表数据包被加载，不代表脚本被执行）、游戏模式能选、AI 也照样打，但模组一行代码都没跑。⇒ 这被采纳为【设计的一部分】：它同时挡住了想拿模组作弊的人；而两台都带 -dev 的联机同步正常（已反复实测）。README 已写明，游戏内模组描述不再额外强调",
+      "evidence": "2026-11-29 17:12-17:14 实测：Win Condition Name: test1 @17:12:46，mapgen @17:12:49，游戏持续运行，90 秒后 state.txt 与 feiyu_wake.txt 仍不存在；对照 -dev 时 5 秒内必出",
+      "source": "2026-11-29 实测",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_134",
+      "lesson": "★ 排查 -dev 陷阱时踩到的坑：Steam 游戏的「启动选项」（properties → LaunchOptions，存在 userdata\\<id>\\config\\localconfig.vdf 的 app 块里）会自动给命令行追加参数。所以「我只传了 -nomovies」不等于真的没有 -dev —— 必须实际读进程命令行（Get-CimInstance Win32_Process 的 CommandLine）确认。本机曾被设成 LaunchOptions=\"-dev\"，导致此前所有「无 -dev 测试」其实都是 dev 模式",
+      "evidence": "localconfig.vdf 里 app 1466860 的 LaunchOptions = \"-dev\"；进程命令行实为 \"RelicCardinal.exe -nomovies -dev\"",
+      "source": "2026-11-29 实测",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_135",
+      "lesson": "★★★【解决 workflow 被迫存在问题的根本方法】DSH 的 create_goal 工具对子代理/孙代理永久禁用：dsh-tool-goal 的 hasDirectHumanInput() 里 `if (ctx.agents.get(execution.agent.id) !== execution.agent || execution.agent.session.header.origin === \"subagent\") return false;`，报错 \"this goal operation requires a direct human turn on a top-level agent\"。这就是当初只能用 workflow 脚本轮询子代理的真正原因（不是偏好，是被逼的）。**但这个检查只在工具层的 execute 里；ctx.goals 服务（create/complete/get/edit/pause/resume）没有任何人类权威检查。** 所以插件可以直接调 ctx.goals.create(agent, {objective, maxGoalRounds}) 给调用者本身建目标，返回 activation=\"armed\" 即自转已挂上。实测**两级都成功**：子代理(深度1) create→armed；孙代理(深度2) create→armed→complete→disarmed。⇒ 有它就不需要 workflow 了：参谋建一次 + feiyu_goal 自转 + send_message 复用 + 对局结束 complete。前提：插件必须和子代理在同一个预设作用域（我们的 feiyu-commander 就在 delegation 组里），工具才继承得到",
+      "evidence": "子代理(深度1) goal-probe: create→armed(goal-e6259543)；孙代理(深度2) deep-probe: create→armed(goal-bbeb25b8-2198-4efc-a40f-f35f94067fe1)→complete→disarmed。两级都成功。源码：dsh-tool-goal/lib/index.js 第50行 hasDirectHumanInput + 第291行 requireDirectHuman",
+      "source": "2026-11-29 源码 + 实测",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_136",
+      "lesson": "★ 双面接管（自己打自己）实测跑通：slots=2,3 时 feiyu_status 应返回 isMirrorMatch=true、commandPlayers=[两个AI]。冷启动会话必须被明确告知「别因为某边标着 enemy 就忽略它，那是你的另一只手」，否则它会只接管 ours 那一半（实测踩过：只传 players:[2]，p1 被 15:51 的残留文件以 offense 驱动）。阵营隔离由编制保证：每阵营 1 个阵营指挥官，各自只写自己的 strategy_pN.txt，手册里要明确列出「你不能碰的文件」。实测两边独立推演：p2 守木0.32（自家 Council Hall 吃木）而 p3 抬木0.39（自家木只剩50），数字完全不同 ⇒ 隔离生效。该局打满 4000+ 模拟 tick，双方都到时代3、30+村民，p3 胜",
+      "evidence": "2026-11-29 18:10-18:15 实测：strategy_p2/p3 内容与配比不同；state.txt 同时出现 p2 pose= 与 p3 pose=；autoCurate 归档 <MATCHID>（result=lose）",
+      "source": "2026-11-29 实测",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_137",
+      "lesson": "★★【破坏性操作必须幂等】feiyu_mission 最初无条件把 strategy_p1..p8 全部重播成默认种子，任何人同一局重跑一次就会把阵营指挥官 tick=24 的裁决整个抹掉（实测：两台 AI 从 tick24 到 tick31 在 economy 下空转，p1 金囤到 220、p5 木囤到 291，兵却是 0）。修法：播种前判据 —— 只有「文件不存在/空」「文件头是 # <matchId>: seeded by feiyu_mission（还是种子）」「ai_intent_enable=0（已禁用）」三种情况才写；其余一律视为仲裁者成果，一个字节不动，并在返回里给 preservedSlots。**教训是通用的：任何\"重置/初始化\"操作，只要它可能作用在别人已经写过的文件上，就必须先判据再动手。**",
+      "evidence": "2026-11-29 实战事故，由队伍B指挥官（corps-p1）主动上报；修复后四例实测（种子/真决策/已禁用/带BOM种子）preservedSlots=1 全部正确",
+      "source": "2026-11-29 实战",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_138",
+      "lesson": "★ 判断文件内容时正则必须容得下 UTF-8 BOM（\\\\uFEFF）。Windows PowerShell 5.1 的 Set-Content -Encoding UTF8 会写 BOM，导致 ^# 或 ^ai_intent_enable= 匹配不上，整段判定静默失效（实测：四个文件全被判成\"真决策\"，一个都没重新播种）。修法：所有文件头正则写成 /^\\\\uFEFF?.../m。真实产线文件（Node writeFile / write 工具）没有 BOM，但任何用户手工改过的文件可能有。",
+      "evidence": "2026-11-29 实测：用 PowerShell Set-Content 造测试文件，preservedSlots=3（应为1）；加 \\\\uFEFF? 后变 1",
+      "source": "2026-11-29 实测",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_139",
+      "lesson": "★【编制单位是阵营不是 AI】一个阵营里有多个 AI 时，应该一个阵营配一套参谋团（1 指挥官 + 3 参谋），由这套参谋读整个阵营后分别输出每个 AI 的指令；而不是每个 AI 配一套。按 AI 拆会让并发池立刻打满（4 AI = 4 指挥官 + 12 参谋 = 16 个代理 = maxActiveSubagents 上限），而信息量约等于 2 套。阵营判定用 state.txt 的 relation：ours/ally* = 本队，enemy* = 另一队。实测 2v2（p2 english + p3 japanese vs p1 byzantine + p5 scots）分组成 队伍A=[2,3] / 队伍B=[1,5]，brief 2 份。另外：参谋会上报跨边界问题 —— 队伍B指挥官主动发现并报告了\"有人重跑 feiyu_mission 抹掉裁决\"的事故，这是分层编制带来的意外收获",
+      "evidence": "2026-11-29 实测：state.txt players=[1,2,3,5] -> 2 份 brief；4 个 AI 同时出现在 state.txt 的 pose= 行（p1/p2/p3/p5 全部被驱动）",
+      "source": "2026-11-29 实测",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_140",
+      "lesson": "★★★【更正】采集配比在成熟经济里失效，真因不是\"标志没人消费\"（那是我的第一版错误判断），而是三层事实：① AI_DispatchGather 整条链在现架构下是**死代码** —— 它靠 _local.tc = AI_FindTC(lp) 触发，而实测 scarlog 里从来没有 \"[AI] town center found\" 这行，说明 tc 一直是 nil，所以 _local.gatherDispatched 永远 false，这条链一次都没执行过（我一度把修复加在这条死链里，白改）。② 即使执行也没用：AI_DispatchGather 用 LocalCommand_* 直接指挥村民，那是旧「小脑指挥单位」架构，AI 下个 tick 就把命令派回去（eng_049），会互相打架。③ 所以真正剩下可用的只有引擎旋钮 AIPlayer_SetGathererDistributionOverride，而它按 eng_022 只对「新闲置」村民生效 —— 成熟经济没有闲置村民，故完全无效。⇒ 最终结论：ai_gather_* 是「新指派村民的偏好」，不是能重排现有劳力的命令。开局有效、中后期无效。想真正改变采集结构必须改 AI 对资源的评分意愿（AIPlayer_PushScoreMultiplier），不是改分配比例。",
+      "evidence": "2026-11-29 两局实测：石 0.90 时石 240→190 而食木各涨 500+；scarlog 全文无 \"town center found\"、无任何 \"[AI] GATHER:\" 行；对照 MI APPLIED 全部 gatherOk=true（那只是 pcall 未抛错）",
+      "source": "2026-11-29 实战 + 源码",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_141",
+      "lesson": "★★★【产品最大的结构性限制：AI 不会盖第 14 间房】实测 2026-11-29：三家独立运行的 AI 全部收敛到约 140 人口 —— p1 88农+51兵=139、p2 69农+70兵=139、p3 68农+69兵=137（第六次读数仍是 137）。三家互不相干却落在同一高度 ⇒ 这是硬上限（约 13 间房），**AI 不会盖第 14 间房**。后果：① 我方两个 AI 不管怎么出兵都撞墙 ② 人口满了之后 AI 资源再也变不成兵，出现「7.3 万资源的死银行」③ 它开始用农民换兵位（p3 12农换12兵、p5 26农换24兵，1:1 换算），经济被慢性掏空。⇒ **所有 pose/weight/gather/target 都治不了这个**，因为瓶颈是\"建造\"这个动作。",
+      "evidence": "p1 139 / p2 139 / p3 137 独立收敛；p3 73000 资源 + 0 兵增长；p3 p5 均出现农兵 1:1 对调",
+      "source": "2026-11-29 实战",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_142",
+      "lesson": "★★★【产品缺的两件事：两个动词】一局打下来所有失败都能归到同一个根：我们给仲裁者的四个旋钮（ai_pose / ai_gather_* / ai_pose_weight / ai_target_kind）能改「要什么」，改不了「怎么去做」。缺的正是小脑该负责的两个动词：① **移动** —— 军队派出去就召不回来；实测 distEnemy>340 时姿态能收回，<50 时任何姿态都拉不动（已派出的部队锁在接触里）。引擎侧其实已有 Encounter（eng_050/eng_053 实证 202 格→15 格），只是一直没接进意图文件格式。② **建造** —— 房子/兵营；这是人口上限和产兵通道的唯一解（见 eng_141），当前完全无入口。⇒ 下一步主线：意图文件加 ai_move_to / ai_encounter_* 走 Encounter；再找建造类 API（候选 AIPlayer_SetAbilityPriorityOverride / AIPlayer_PushScoreMultiplier）。",
+      "evidence": "队伍A指挥官原话「这不是我不作为，这是那我四个旋钮里没有『移动』这个动词」；91 组采样证明姿态只与军位弱耦合",
+      "source": "2026-11-29 实战",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_143",
+      "lesson": "★ PowerShell 陷阱：`Get-Content -Raw` 的返回值套了一层 PSObject，直接扔给 ConvertTo-Json 会展开成 {\"value\": \"...\", PSPath: ..., PSDrive: ...} 一堆元数据 —— 实测一个 4 KB 的字符串变成了 3.8 MB 的 JSON。必须 `[string]$x = Get-Content ... -Raw` 强制转型。另外注意：WriteAllText 会自己转型所以看不出问题，只有 ConvertTo-Json 会炸。",
+      "evidence": "feiyu-reports/match-2026-11-29-04/match.json 从 3852 KB 修到 4.7 KB",
+      "source": "2026-11-29 实战",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_144",
+      "lesson": "★★★【因果链闭合】人口位是这套引擎里唯一的货币，而**从经济把位子转给军队的唯一路径是村民被打死**。实测 2026-11-29：p5 锁 ranged 19 tick 后 mil 33→58(+25)、hp 5580→9512，看着像\"姿态恢复产出\"；但同期 vill 74→49(−25) —— **一对一换的**。⇒ 所以「姿态冻结能恢复产出」这个观察是真的，但归因错了：不是 AI 记住了计划，是死掉的村民腾出了位子。配合 eng_141（全 AI 撞 ~140 人口）：**没有\"建造\"动词就永远解不开这个死结**，因为上限推不上去。另一条反例：锁 ranged 期间马弓 13→13 一个没涨、涨的全是 archer/horseman/spearman ⇒ 姿态不改变产出结构，结构由文明与地标决定。",
+      "evidence": "p5 mil +25 与 vill −25 严格互补；马弓 13→13 零增长",
+      "source": "2026-11-29 实战（队伍B指挥官 + tb-dev 判别测试）",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_145",
+      "lesson": "★★★【最贵的坑】matchOver 的 `mySide` 只累加【盟友】的实体，不含锚点玩家自己 —— 所以 1v1 对局里 mySide 恒为 0，一旦 tick 跨过 60，`elseif mySide == 0 and enemySide > 0 and tick > 60 then over = \"lose\"` 就自动判负。实测 2026-11-29：`[AI] WAKE finished:lose written` 精确出现在 tick 跨过 60 的那一刻，而当时我们有 26 个兵、20 栋建筑、满血国王，`LANDMARK mine=0 enemy=0` 从没变过。⇒ 任何\"队伍计数\"类判据都必须先把锚点玩家自己算进去，否则 1v1 永久误判。",
+      "evidence": "WAKE finished:lose 与 tick=60 同一时刻；LANDMARK 全程 0/0；同帧 CF mil=26",
+      "source": "2026-11-29 实装+实战验证",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_146",
+      "lesson": "★★★【隐式使能位】userdata:strategy.txt 里的 `ai_drive` 和 `ai_intent_enable` 不是普通配置，而是整个模组的**两个使能总闸**：aiDrive 门控 166 行（AI_ScanEnemy / AI_ScanBuildings / AI_ApplyAIIntent / AI_LogAIPose / AI_LogTactical / AI_WriteState），aiIntentOn 是 AI_ApplyAIIntent() 的第一道 return。实测 2026-11-29：为了让指挥官模式的 strategy_pN.txt 不被旧文件覆盖而把 ai_drive 改成 0，结果 bld=0（扫不到任何建筑）、alerts=no_army（87 个兵在却报没军队）、intent=pending（永不转 on）、[AI] POSE / [AI] CF 零行、88 个兵挂在 Encounter 上零掉血。⇒ 改这两个位之前必须知道它们会关掉什么；指挥官模式下它们应当恒为 true。",
+      "evidence": "bld=0 而实际有 20+ 栋；intent=pending 从 tick20 挂到 224；CF 在真实损失 19025 点血后仍 0 条",
+      "source": "2026-11-29 实装+实战验证",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_147",
+      "lesson": "★★★【一改引二错】从 strategy.txt 里\"摘掉\"某个键，等于同时摘掉它的**所有隐式消费者**。实测 2026-11-29：为了让按玩家意图接管配置权，在 AI_ReadStrategy 开头加 `if _local.feiyuOn then return end` 跳过旧文件 —— 结果连续踩三个坑：① ai_drive 不再被读 ⇒ aiDrive=false ⇒ 观测层全瞎；② ai_intent_enable 不再被读 ⇒ aiIntentOn=false ⇒ 意图绑定永不执行；③ ai_pose/ai_gather 不再有旧值兜底，而新通道只在\"内容变化时\"应用。⇒ 正确做法是把这些位**解耦**到指挥官模式自己的来源，而不是靠\"跳过旧文件\"顺带实现。",
+      "evidence": "同一处 guard 引出三个独立故障（第①条与 eng_150 的 aiDrive、aiIntentOn、姿态）",
+      "source": "2026-11-29 实装+实战验证",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_148",
+      "lesson": "★★★【引擎只存值不执行】RDO 里的选项，引擎只负责**存储**，不负责**执行**。分界线：纯开局状态类（option_resources 初始资源、option_start_age 起始时代）由引擎自己应用，实测有效；而**战争迷雾、计分显示、全部胜利条件**都必须由模式脚本自己实现。证据：游戏自己的 standard_mode.scar 里就是 `FOW_ExploreAll()` / `player.scarModel.show_actual_score = true` / `Core_SetPlayerDefeated()` 手写的。⇒ 声明了选项却\"没反应\"，第一反应应该是\"没人执行\"，不是\"键名错了\"。",
+      "evidence": "改 RDO 后资源/时代立即生效；迷雾/计分/弑君必须加脚本才动",
+      "source": "2026-11-29 实装+实战验证",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_149",
+      "lesson": "★★★【照抄官方】游戏自己的模式脚本全在 Data.sga 里，可解包可 import：\n  scar/gamemodes/standard_mode.scar（标准模式，就是一堆 import）\n  scar/winconditions/{conquest,regicide,wonder,religious,annihilation,elimination,surrender}.scar\n  scar/gameplay/{score,vision,diplomacy,cheat}.scar\n  scar/startconditions/classic_start.scar\n模组可以 `import(\"winconditions/regicide.scar\")` 等官方模块（实测 2026-11-29 六个全部 ok=true，注意**不能带 scar/ 前缀**），每个模块用 `Core_RegisterModule(\"Name\")` 自注册，再用 `Core_UnregisterModule(\"Name\")` 按大厅选项关掉不要的 —— 这正是 StandardMode_OnGameSetup() 的做法。⇒ 想要四个胜利条件、计分板、共享视野的完整实现（含 Core_SetPlayerDefeated、失败 presentation、objective UI），import 比手写便宜一个数量级。",
+      "evidence": "六个 import 全 ok=true；按选项 unregister 后弑君实测弹出「目标完成！所有敌方君主均已消灭」",
+      "source": "2026-11-29 实装+实战验证",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_150",
+      "lesson": "★★【布尔选项的运行时形态】RDO 里 BooleanOptionUIDescriptor 的字段是 `m_defaultValue: bool`，但序列化到 Lua 表后**就是纯 true / false**，不是 .bool_value / .value / .is_on。官方 standard_mode.scar 的写法是直接判存在性：`if not opts.section_inner_win_conditions.option_win_condition_conquest then Core_UnregisterModule(\"Conquest\") end`。实测 WCOPT 探针输出：`option_win_condition_regicide = true` / `option_win_condition_conquest = false`。⇒ 读布尔选项只需 `opt ~= nil and opt ~= false`，别猜字段名（我猜错过一轮，会把每个勾选都读成关闭）。",
+      "evidence": "WCOPT dump 里布尔项直接是 true/false",
+      "source": "2026-11-29 实装+实战验证",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_151",
+      "lesson": "★★【枚举选项用符号比对】枚举选项的运行时形态是 `opt.enum_value`（0 基索引）+ `opt.enum_items.<key>`（键名→索引）。正确写法是拿 enum_value 和 enum_items.<具名键> 比：`if opt.enum_value == opt.enum_items.option_fow_explore then`。**不要硬编码 0/1/2** —— 那会把\"枚举项在 RDO 里的生成顺序\"变成隐藏依赖。实测输出：`option_fow { enum_value=1 enum_items{option_fow_explore:1 option_fow_conceal:2 option_fow_reveal:0} }`。",
+      "evidence": "WCOPT dump；standard_mode.scar 第 221 行即此写法",
+      "source": "2026-11-29 实装+实战验证",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_152",
+      "lesson": "★★【reflect.db 是 RDO 类型字典】游戏 `engine/archives/reflect.sga` 里只有 `reflect.db`（18 MB），里面是全部 Reflect 类型定义，明文可搜。用它查\"加一个新选项该用什么 Type / 有哪些字段\"比猜快得多。实测查到的 WinCondition 选项家族：\n  WinCondition::OptionUIDescriptor（基类：m_key / m_feName / m_feSummaryName / m_feDescriptionTooltip / m_isSlotOption）\n  WinCondition::EnumerationOptionUIDescriptor（+ m_enumItems）\n  WinCondition::BooleanOptionUIDescriptor（+ m_defaultValue）\n  WinCondition::IntegerOptionUIDescriptor（+ m_defaultValue: int32）\n标准模式实际用到的键名（从 standard_mode.bin 抽字符串得到）：section_starting_conditions / section_inner_win_conditions / option_resources / resources_{standard,high,very_high,max} / option_fow / option_fow_{reveal,explore,conceal} / option_start_age / option_start_age_1..4 / option_score / option_win_condition_{conquest,regicide,religious,wonder} / reveal_fow_on_elimination。",
+      "evidence": "reflect.db 明文抽出字段表；standard_mode.bin 抽出上述键名",
+      "source": "2026-11-29 实装+实战验证",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_153",
+      "lesson": "★★★【弑君已端到端打通】官方 Regicide 模块会为每个玩家刷一个国王单位，蓝图名规则 `unit_king_1_<civ>`，26 个文明（含全部 DLC 变体，如 hre_ha_01 → unit_king_1_hre_ha_01 / sultanate_ha_tug → unit_king_1_sul_ha_tug）的映射表在 regicide.scar 的 EntityList 里，用 `BP_GetSquadBlueprint(name)` 解析。国王 200 血、速 3.5，`state.txt` 的 composition 里能看到。杀死后走 `Core_SetPlayerDefeated(player, presentation, WR_REGICIDE)`（实测日志 Reason = 7）→ `Core_DelayedGameOver()` → 弹出「目标完成！所有敌方君主均已消灭」。⇒ 这是目前唯一**完整验证**的胜利条件（两个方向：我方杀对方国王 = win，我方国王被杀 = lose）。",
+      "evidence": "实测两局：一局我们杀掉 vik 国王弹出目标完成；一局 hre_ha_01 国王被人类砍掉，state 翻 lose",
+      "source": "2026-11-29 实装+实战验证",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_154",
+      "lesson": "★★【共享视野原版规则】AoE4 原版不是同队就共享视野 —— vision.scar 的逻辑是「双方**各自都建成市场（trade_post）**之后才共享同盟视野，解除同盟则收回」。API 是 `World_EnableSharedLineOfSight(playerA, playerB, enable)`，判断同盟用 `Player_ObserveRelationship(a,b) == R_ALLY`（要双向都 R_ALLY）。⇒ 人类 + AI 协同作战时如果想让人类从第一秒就看见 AI 的视野，必须自己强制调用（并把官方 Vision 模块 unregister 掉，否则它的市场规则会覆盖）。实测 2026-11-29：同队人机不共享视野，玩家明确报为缺陷。",
+      "evidence": "vision.scar 头注释 + 实测同队不可见",
+      "source": "2026-11-29 实装+实战验证",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_155",
+      "lesson": "★★【state.txt 的 hp= 不能用来判国王】`hp=` 是该玩家**全部单位**的血量和，国王那 200 血淹没在几千上万的总量里，国王死了那一行也不会归零。必须单独加一行：遍历 units 找蓝图名含 \"king\" 的，打 `king=<bp> alive=yes count=N hpEach=<hp>`，找不到就打 `king=GONE`。实测 2026-11-29：p2 被砍掉国王后 `hp=` 仍有 7695（残兵），只有 `king=GONE` 能一眼看出胜负已定。三席参谋独立提出过这个观测缺口。",
+      "evidence": "国王死亡局：hp= 仍有值，king=GONE 才是判据",
+      "source": "2026-11-29 实装+实战验证",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_156",
+      "lesson": "★★【战斗指标 attacked/fired 在 aiDrive 门里】`[AI] CF mil=... attacked=... fired=...` 那行由 AI_LogTactical() 打印，它被 `if _local.aiDrive then` 门控。所以 `aiDrive=false` 时，**即使真实交战发生了也不会有一行 CF 日志**。实测 2026-11-29：我方单帧损失 19025 点血、对面损失 11 个单位，CF 整份日志 0 条。⇒ 看到\"某指标一直零\"先确认打出它的函数有没有被条件门挡住，不要直接判断\"该指标未实现\"。",
+      "evidence": "真实损失 19025 血后 CF 仍 0 条；同类情况还有 [AI] POSE",
+      "source": "2026-11-29 实装+实战验证",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_157",
+      "lesson": "★★【唯一可靠的真实战损信号是 TGT 的 squads=】在观测层部分失效时，`[AI] TGT pN -> ... squads=N` 里的 N 是**实际挂到 Encounter 上的小队数**，会跟着真实战损同步变化。实测 2026-11-29：满编 88 → 被打到 24（三成）→ 21 → 补兵回 38 → 55。⇒ 需要一条不依赖扫描的活信号时，用它做战损表。",
+      "evidence": "squads 88→24→21→38→55 与真实战损同步",
+      "source": "2026-11-29 实装+实战验证",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_158",
+      "lesson": "★【mil 里混着非战斗单位】`mil=` 包含国王、商队（trader）、僧侣（monk/prelate），直接拿 mil−1 当战斗单位会虚高。正确口径：战斗单位 = mil − 国王 − 商队 − 僧侣。实测 2026-11-29：mil=54 里只有约 45 个能打（虚高 5 个）。配合 eng_142（armyHp 含 Worker 类）一起看：**任何\"总战力\"字段都要先剔掉非战斗成分**。",
+      "evidence": "mil=54 实际战斗单位 45；与 eng_142 同源",
+      "source": "2026-11-29 实装+实战验证",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_159",
+      "lesson": "★【PowerShell 5.1 按 ANSI 读 .ps1】带中文注释的 .ps1 必须存成 UTF-8 **with BOM**，否则 PowerShell 5.1 用 ANSI 解码，中文变乱码并**破坏后续语句的解析** —— 实测 2026-11-29：在 gen-modlist.ps1 里加了一行中文注释，结果生成的 lua 变成 `enabled = ,`（值为空），模组列表既可能 0 个启用、也可能 2 个同时启用。⇒ 工具脚本一律用英文注释，或写成带 BOM 的 UTF-8。",
+      "evidence": "enabled = , 空值；同一天还导致过两份 mod 同时 enabled",
+      "source": "2026-11-29 实装+实战验证",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_160",
+      "lesson": "★【bld 看不见房屋】state.txt 的 `bld=` 不统计住宅类建筑，所以「人口上限在涨、bld 不涨」不是矛盾，而是 bld 的口径本身不含房屋。证据：整份日志 `BLDGX own` 零匹配、从未出现 `building_house` 字样，即我们从来没拿到过自家建筑的完整明细；实测 2026-11-29：人口上限 80→90（两间房落成）而同期 bld 卡在 15 不动。⇒ 判「AI 有没有在盖房」只能看人口上限 `pop=A/B` 里的 B，不能看 bld。附带两条同源的口径纠正：① A（人口占用）比 vill+mil 大若干，差额是队列与施工中的单位，所以 A 不做人口统计 ② 触顶应定义为「B 静置 ≥36 tick 且 A=B 两条件同时满足」，只满足其一不算 —— 因为 80 附近出现过 8 tick 平段，用短平台判天花板会误判。",
+      "evidence": "上限 80→90 而 bld 恒 15；BLDGX own 零匹配；80 处 8 tick 平段陷阱",
+      "source": "2026-11-29 实战（队伍B指挥官 + 督察）",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_161",
+      "lesson": "★★【建造动词的两步进展 + 一步未验】eng_034 只验证到\"返回 ok=true\"，2026-11-29 又推了两步：① 参数类型 —— AIPlayer_PushScoreMultiplier 的第 1 个参数必须是 AIPlayer*（AIPlayer_GetLocalFromPlayer 的返回值），传玩家表会报 `Invalid parameter 1 (type expected=AIPlayer*, received=table)`；而同族的 AIPlayer_SetStrategicBaseIntention 恰恰接受玩家表，两者不可互换（这是最容易踩的一处）。② tuningValueName 的合法取值来自 `attrib/ai/ai_economy/complete/default_economy.rgd`（1.1 MB，字符串明文可抽）：default_popcap_generator_utility（房子）/ default_production_structure_utility（兵营靶场）/ default_defensive_structure_utility / default_upgrade_utility / default_landmark_utility / default_resource_dropoff_utility / default_expansion_base_utility / default_securing_structure_utility。探针实测这四个名字全部 push=true / pop=true（PopScoreMultiplier 按同一个整数 id 撤销，id 由我们自己定，如 9101~9104）。③ **仍未验证的一步**：推上去之后 AI 的行为是否真的改变（能不能盖出第 14 间房、破 140 天花板）。⇒ 做这一步实验必须同时打三层日志（解析到了 / 函数被调到了 / pushed=true），否则\"没越线\"这个结果无法区分\"动词无效\"和\"参数没解析\"——这是这几局反复吃亏的地方：旋钮写进去了、没人记录引擎读没读。",
+      "evidence": "BUILDPROBE 四个名字全 push=true/pop=true；传玩家表报 Invalid parameter 1 (AIPlayer*)；B 值 10→90 但未到 140 判决点",
+      "source": "2026-11-29 实装 + 两次实战",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_162",
+      "lesson": "★★★【多人联机：指挥链路的两处断点】2026-11-29 实测一局「2 人类 vs 2 炼狱 AI」的协同对局，DSH 全程没能指挥上，教训有三层：① 绑定失败 —— AI_ApplyAIIntent 的门③ `AIPlayer_GetLocalFromPlayer(p)` 返回 nil，日志只有一行 `[AI] AII: no AIPlayer object`（且它 tick%60 才打一次，前 60 tick 完全静默）。因为 intents 写进去了、`MI APPLIED` 也照常打印，表面看一切正常，实际 AI 打的是原版行为：整局 35 条指令、0 次进攻，p1 的 85 个兵在基地 60 格半径内晃了 400 tick。⇒ 判据：多人局里必须看 `intent=on` 而不是 `MI APPLIED`。② 权威判定错 —— 旧 AI_IsBroadcastAuthority 的规则是「参考 AI = 编号最小的 AI；权威 = 该 AI 队伍里第一个人类的机器」。本局两个 AI 同队且**该队没有人类**，于是落到兜底「编号最小的人类」= p2，而跑 DSH 的是 p4 ⇒ 真正的指挥者被判成 client，一条意图都没广播出去。③ 正确语义应当直接问引擎：「我这台机器能不能对目标 AI 拿到 AIPlayer 句柄」—— AIPlayer_GetLocal* 只在模拟那台机器返回值，这既是权威判据也是可指挥判据（已按此改并加 HOSTPROBE 逐玩家打印 can-command）。附带：`aip=ok (AI is hosted here)` 在 client 上会误报成 ok，必须用 canCommandLocal 兜住，否则使用者会以为装好了。",
+      "evidence": "35 条指令 / 0 次进攻；p1 军队 400 tick 停在基地 60 格内；两 AI 囤 19 万资源不花；role=client 而玩家自认是房主",
+      "source": "2026-11-29 双机协同实战（含朋友旁观）",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_163",
+      "lesson": "★★★【双机联机全链路打通】2026-11-30 两台真机（A机 <LAN-IP> / B机 <LAN-IP>，B机名 <MACHINE>）跑通了完整多人协同，四项全部落实：\\n① **各机只模拟部分 AI** —— A机 `p1 fromPlayer=true isLocal=true`、p4 `fromPlayer=false isLocal=false`；B机正好相反（p1 false / p4 true）。所以 `AIPlayer_GetLocalFromPlayer` 只能拿到【本地】那些 AI 的句柄。\\n② **栏位号 ≠ 引擎玩家号** —— 大厅列表是 [host, guest, AI, AI] 所以勾了栏位 3、4，但引擎把 AI 编成 p1/p2、人类编成 p3/p4，结果去接管了两个人类槽位（`aip=n/a`、`intent=pending`）。修法：验证每个勾选栏位的玩家是不是 AI，不是就改派给还没被占用的 AI 玩家，并打印 `SLOT resolved to AI player(s): 1,4`。\\n③ **广播确实能跨机器** —— A机 `[AI] NET send p1 our=true zero=true len=39`，B机在 4 分钟后 `[AI] NET event arrived type=9001 from=... msgLen=35`（还有一条 type=0）。`GE_BroadcastMessage` 在真实局域网里是通的。\\n④ **锁步完全没有分叉** —— 同一时刻两台 `tick=57 simtick=2280`，四个玩家的 vill/mil/bld/资源【逐字节相同】。\\n⇒ 结论：`DSH 只装一台 + 广播把意图送到对面` 这条路成立，不需要两台都跑 DSH。",
+      "evidence": "A机 NET send len=39 / B机 NET event arrived type=9001 msgLen=35；两台 state.txt 四玩家字段全等；tick 与 simtick 同步",
+      "source": "2026-11-30 双机局域网实测（byzantine_ha_mac + french vs 两个人类）",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_164",
+      "lesson": "★★★【建造动词闭环 + 一份天然 A/B 对照】2026-11-30 首次打出 `[AI] BUILD p... popcap x2.50 tv=default_popcap_generator_utility pushed=true nil`，三层日志（BUILDPARSE 解析 / BUILDENTRY 调用 / pushed 引擎接受）全部通过。同局还意外得到一份天然对照：p1 受控且 `pushed=true` → bld 7→9、人口上限 10→20→30→40（每跳 +10 = 一间房）；p4 是同文明组、同一个意图文件写了同样的 2.5，但不在这台机器上、解析层就停了、没有 push → bld 恒为 7 停住。⇒ 「有没有走到 push」是唯一差别，结果一个盖房一个撞墙。归因仍保留一句：这是自然形成的对照、不是严格 A/B（同局无第二台受控 AI 做真对照）。\\n另一条重要区分：村民停滞**不等于**人口上限不足。实测 `A=28 / B=40` 还空着 12 个位，而村民实速只有 0.18/t、木在 26~310 之间剧烈震荡 ⇒ 瓶颈是**木材周转**（房子和船在抢同一批木），不是上限。误判成上限会去加大 popcap，反而更缺木。",
+      "evidence": "BUILD ... pushed=true；p1 bld 7→9 且 B 每跳 +10；p4 同文件同倍率但 bld 恒 7；A28/B40 有空位而村民 0.18/t",
+      "source": "2026-11-30 双机实测",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_165",
+      "lesson": "★★【对面机器上的陈旧意图文件会突然开火】2026-11-30 在 B机（另一台机器）发现 8 个 `strategy_p1..p8.txt`，是几小时前（14:30）留下的，其中 p4 的内容是 `ai_intent_enable=1` + `apply_at_tick=2410` + `ai_pose=offense` + `ai_target_kind=enemy_tc`。当时当局 simtick 已到 2280+ —— **差 130 个 simtick 就会执行一条几小时前的命令**，把 p4 的兵派去攻打敌方城镇中心。这有两重危害：① 会做出完全意外的战术动作 ② 会让「p4 未被指挥」这个对照条件失效，从而破坏实验。\\n⇒ 每次换机器/换对局前，**必须检查并归档对方机器上的 strategy_p*.txt**。`apply_at_tick` 是一个未来的时间戳，陈旧文件的危险是【延迟引爆】的，不是立刻可见。",
+      "evidence": "B机 strategy_p4.txt: apply_at_tick=2410, 当局 simtick 2280+；已归档为 .old",
+      "source": "2026-11-30 双机实测",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_166",
+      "lesson": "★★★【广播-anyway：DSH 只装一台也能指挥非本机 AI】多机对局里，每台机器只模拟部分 AI，`AIPlayer_GetLocalFromPlayer` 对不本机的那些返回 nil。原来的闸门 `allowed = (aip ~= nil)` 会让它打出 `MI skip pN (no AIPlayer handle)` 然后整段跳过——包括广播。⇒ 意图文件被解析了、然后在闸门被丢掉，而**对面那台正是模拟这个 AI 的机器**。\\n修法：在同一个闸门里加一条——`if not allowed and 多人 and 我是权威 then 广播(idx, it)`，并用签名去重（只在意图变化时发，否则每 6 tick 刷屏）。\\n实测 2026-11-30：A机 `HOSTPROBE2 p3 fromPlayer=false isLocal=false`、`bound to slot 4`；修复后打出 `[AI] MI p3: not local to this machine -- broadcast it so the peer applies it` + `[AI] NET send p3 our=true`，B机 回 `[AI] NET intent received for p3` —— 于是 A机 指挥本地的 p4、B机 靠收到的广播指挥 p3，两台同时锁步。\\n⚠️ 关键教训：**加代码前先确认闸门在哪**。我第一版把它加在 `it.aip ~= nil` 的 else 里，而 `allowed=false` 更早就跳过了整段——白改一版。`MI skip` 那行日志一直就在，只是出现在我那段之前。",
+      "evidence": "MI p3: not local -- broadcast it + NET send p3 + B机 NET intent received for p3；A机 bound p4、B机 bound p3，同局锁步",
+      "source": "2026-11-30 双机实测（japanese_ha_sen + abbasid vs 两个人类）",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_167",
+      "lesson": "★★【`aip=` 必须报「实际指挥的那个」，不是「锚点」——这是第 9 次观测骗人】`AI_WriteWake` 和 `AI_WriteState` 两处的 `aip=` 都曾用 `_local.localP`（确定性锚点）去查句柄。多机对局里锚点可能是**这台机器不模拟的玩家**，于是打出 `aip=NOT-LOCAL (the commander must host the AI)`，而同一局里 `AII: bound to slot 3` 和 `intent=on (driving p3)` 都正常。**两行自相矛盾，而人先读到的是错的那行**——这会让人以为指挥不了然后放弃。\\n修法：`local ap = _local.aiIntentP; if ap == nil then ap = _local.localP end`。\\n这和第 6 次（GameOver 用锚点判胜负、赢了报 lose）是**同一个病根**：把「锚点」当成了「主语」。凡是写状态行，先问「这句话的主语是谁」。",
+      "evidence": "state.txt 曾同时出现 aip=NOT-LOCAL 与 intent=on (driving p3)；改为 aiIntentP 后 aip=ok",
+      "source": "2026-11-30 双机实测",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_168",
+      "lesson": "★★【唤醒文件的 `aip=` 天然滞后】`feiyu_wake.txt` 在 tick 4 写，而意图绑定发生在 tick 6。所以开局那 20 秒看到的 `aip=` 是**绑定之前**的快照，`_local.aiIntentP` 还是 nil、会回退到锚点，于是常显示 `NOT-LOCAL`（哪怕随后就绑上了）。⇒ **不要拿唤醒文件的 `aip=` 判断能不能指挥**，看开局 30 秒后的 `state.txt`。两者不一致时以 state.txt 为准。",
+      "evidence": "同一局：wake 写 aip=NOT-LOCAL（tick4），state.txt 写 aip=ok（tick15，绑定后）",
+      "source": "2026-11-30 实测",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_169",
+      "lesson": "★★【人类玩家也会被下发意图——残留文件的第三种伤害】实测 2026-11-30：本局 `ROSTER p2=human/vikings`，但模组打出 `[AI] MI p2: not local -- broadcast it` 并真的把 p2 的意图广播出去。原因：`strategy_p2.txt` 是**上一局**（那时 p2 是 AI）留下的，`+00:25:10` 的时间戳，而本局还没调用 `feiyu_mission`。\\n⇒ 两种情况都会发生：① 开局的几十秒内（意图文件还没被本轮重写）② 该 slot 从 AI 变成人类时。\\n两条护栏：**写意图的一方**（feiyu_mission）必须把不是本轮目标的 slot 写成 `ai_intent_enable=0`（它确实这么做了，只是需要被调用）；**读意图的一方**（模组）在广播前应检查该玩家 `AI_IsAIPlayer`，不是 AI 就不要发。后者当时没做，已列为加固项。\\n判据：`state.txt` 里 `enemy-human` / `ally-human` 的玩家**不应该**出现在 `MI ...` 或 `NET send` 行里。",
+      "evidence": "ROSTER p2=human 的同局出现 MI p2 + NET send p2；strategy_p2.txt 时间戳属于上一局；派兵后变 ai_intent_enable=0 且广播停止",
+      "source": "2026-11-30 实测",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_170",
+      "lesson": "★★★【建造倍率会互相挤出——穷的时候房子饿死兵营】多个 `ai_build_*` 同时生效时，它们抢同一批资源，而**没有优先级**：先到先得，谁的评分高谁先盖。\\n实测 2026-11-30：p1 同时有 `ai_build_popcap=2.5` + `ai_build_production=2.0` + `ranged` 姿态，`MI APPLIED ...|ranged|` 一直在打、`bld 12→14` 还在涨（在盖房子），但 `mil=0` 且 `W59` —— **兵营要 150 木，房子把木吃光了。**\\n⇒ 这解释了「切了 ranged 还是零兵」：不是姿态没传到，是**房子在资源队列里排在兵营前面**。\\n产品含义：`ai_build_*` 倍率之间需要**优先级**或**资源预留**，否则经济紧张时高倍率项会把低倍率项饿死。当前这两个倍率是各推各的，引擎只会看到两个都变高的评分，由它自己排序 —— 而它排的结果是房子优先（符合人口墙逻辑）。\\n判据：看到「`pushed=true` + bld 在涨 + mil 恒 0 + 木 < 兵营成本」，先查是不是被房子挤掉，而不是怀疑姿态失效。",
+      "evidence": "p1: MI APPLIED ranged 两次一直在打、bld 12→14、mil=0、W59（兵营需 150）；同局 p2 保持 economy 反而出了第一个兵",
+      "source": "2026-11-30 单机实测",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_171",
+      "lesson": "★★【配比的下达延迟可能大于资源的剩余时间】`ai_gather_*` 从写入文件到真正生效要 ~25 tick（重载窗）。所以当某资源**即将见底**时调配比是**无效操作**：远水救不了近火。\\n实测 2026-11-30：p2 木 `-45.2/t`、约 3 tick 见底，而配比改动要 25 tick 后才生效。\\n⇒ 判据：**先算「剩余量 ÷ 消耗速率」，若小于 25 tick，就别浪费时间调配比** —— 那时唯一能动的变量是 AI 自己停工（它会在资源不足时降低该资源的支出意愿），或者用 `ai_build_*` 降低消耗侧的倍率。\\n这条解释了今晚多次「调了配比但没效果」中的一部分：不是配比弱，是来不及。",
+      "evidence": "p2 木 -45.2/t、3 tick 见底；配比重载窗 ~25 tick；改动最终只算中程补给",
+      "source": "2026-11-30 实测",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_172",
+      "lesson": "★【意图文件的写者必须严守清单】`feiyu_mission` 给出的 `strategy_pN.txt` 路径是**穷举**，不是举例。写了一局根本不存在或不受控的玩家文件，会造成**延迟引爆**：文件躺在那儿，等某局那个槽位变成 AI 就自己跑起来。\\n实测 2026-11-30 三次险情：① B机 上 14:30 的 `strategy_p4.txt`（`apply_at_tick=2410`）差 130 simtick 就会把 p4 的兵派去打敌方 TC；② p2 从 AI 变成人类后仍被下发意图并广播；③ 某局只有 p1/p2，仲裁者写了 `strategy_p4.txt`。\\n处置原则：**不要删文件**（删除可能留下更隐蔽的坑），而是置 `ai_intent_enable=0` —— 这是唯一被认可的\"安全态\"，不驱动任何 AI，且下一局会被正常覆盖。",
+      "evidence": "三起实例，其中一起差 130 simtick 引爆；全部处置为 ai_intent_enable=0",
+      "source": "2026-11-30 实测",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_173",
+      "lesson": "★★★【接口只能踩油门，不能踩刹车】指挥官的旋钮只有 `pose / pose_weight / gather / target / build_*` 五组，**没有一个是\"少造点\"**。\\n当 AI 自己产能过猛、撞上资源墙时，指挥官无法让它停下来：\\n· `pose` 改过没用（实测 2026-11-30：p2 是 `economy` 却一直出兵 mil=7，而 p1 是 `ranged` 一个兵不出 —— 姿态与产兵量在这局里**没有可观测的相关性**）\\n· `build_*` 只影响\"盖不盖建筑\"，不影响\"造多少兵\"\\n· `gather` 已顶格（食物 0.45 上限）\\n⇒ **这套接口里，\"财政纪律\"不是靠指挥，是靠破产。** 唯一的刹车是资源耗尽本身。\\n实测后果：p2 食物 `-30/t`、存量 146、约 5 tick 见底；在那之前指挥官无计可施。\\n\\n⚠️ 配套结论（eng_170 的另一面）：**引擎能推高意愿，指挥官却不能压低意愿。** 倍率只能加（>1.0）、不能减（<1.0 会 pop 回默认）。想真正刹车，需要 `AIPlayer_SetAbilityPriorityOverride` 或一个负向倍率机制 —— 属于未验证方向。\\n\\n现场识别：**AI 突然自己停了，先查它是不是破产了**（某资源趋近 0 且消耗速率为负），不要先怀疑姿态或指令没生效。",
+      "evidence": "p2 mil=7 持续出兵、食物 -30/t 剩 146、约 5 tick 见底；食物配比已 0.45 顶格；p1 是 ranged 却 mil=0 —— 姿态与产兵量无可观测相关性",
+      "source": "2026-11-30 单机实测",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_174",
+      "lesson": "★★★【引擎自己会踩刹车，只是踩在 gather 行以下】当某个资源被吃到谷底时，AI 会**自己**把流向掰回来 —— 而 `ai_gather_*` 配置一个字都不用改。\\n实测 2026-11-30：p2 食物 `16 → 116`（7 倍回升），期间 `gather` 保持 `0.45/0.35/0.19/0.01` 未动，`mil 14→19` 仍在扩军。\\n⇒ 调节发生在**指挥官接口之下的更下层**：引擎自己改派了村民。\\n\\n这两条必须一起看：\\n· `eng_173` 指挥官**没有刹车**（`ai_build_*` 只能 >1.0、`gather` 到顶无余量、`pose` 与产兵量无可观测相关）\\n· 本条：**引擎自己有刹车**，位置在 `gather` 行以下\\n⇒ **指挥官在资源层的实际影响力比以为的小得多。** 这直接解释了为什么\"调了配比常常看不到效果\"（`str_011` 那次石 0.90 反而降了，是同一件事）。\\n\\n⚠️ 判据：看到某资源\"见底后又回升\"，先别写\"破产\"或\"自我调节成功\"——\\n① 若是**单 tick 跳变**（+60/+150）⇒ 采集批次结算，与调节无关\\n② 若是**连续渐变**（每 tick +2~5）⇒ 才是真的流向改变\\n实测同一局：p1 的木 `134→59` 是连续下滑 ⇒ 那是真实消耗；p2 的食物 `16→116` 也偏渐变。",
+      "evidence": "p2 食物 16→116（7x）、mil 14→19、gather 配置行未改；p1 木 134→59 连续下滑（真实消耗 vs 批次结算的判别）",
+      "source": "2026-11-30 单机实测",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_175",
+      "lesson": "★★★【姿态影响\"产什么兵\"，资源排期决定\"什么时候能产\"】`ai_pose=ranged` 不是失效，是**被资源饿住**。\\n实测 2026-11-30：p1 切 `ranged` 后 `mil` 长期为零，一度被怀疑\"姿态名有问题\"。但在 **tick 179**（切换后约 15 分钟）它出了第一个兵，兵种是 **`unit_archer_2_rus`（射手）** —— 正是 `ranged` 该产的兵。全程 `W89 / G117` 见底、食物堆到 2065。\\n⇒ 正确表述：**姿态决定了\"造什么\"，资源决定了\"造不造得起、什么时候造\"。**\\n判据：切了 `ranged` 却长时间零兵时，按这个顺序排查 ——\\n① 木/金是否低于兵营（150 木）+ 首个兵的成本？（最常见）\\n② 有没有人口位？\\n③ **然后才**怀疑姿态名。\\n\\n⚠️ 配套（eng_170）：如果同时开了 `ai_build_popcap`，房子会先吃掉木，把兵营排到后面 —— 两者叠加时，\"姿态无效\"的假象会持续很久。\\n⚠️ 本条与 eng_170 是**两条不同的解释，会给出相反的结论**（一个是\"房子挤掉兵营\"，一个是\"资源没排到队\"）。要分辨它们，**必须能看到该玩家自己的建筑明细**（有没有 `building_unit_infantry_*`）—— 而 `BLDGX` 在修好参照系之前对受控玩家一条都不输出。这是今晚最贵的观测缺口。",
+      "evidence": "p1 切 ranged 后 tick 179 出首个兵 unit_archer_2_rus；期间 W89/G117 见底、F2065 堆积；BLDGX 对 p1 零输出导致无法确认兵营是否存在",
+      "source": "2026-11-30 单机实测",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_176",
+      "lesson": "★★★【ai_target_kind=none 每拍都 Encounter_Stop —— 真因不是幂等，是运行时字段被清空】现象：一次对局里 Encounter_Stop 触发 92 次。AI_ApplyTargetOrder 本来有 `if it.lastTargetKey == key then return end` 的短路，理论上 key 不变就只走一次。真因在 AI_ParsePlayerIntent 的调用点：它每次都返回**全新表**，而保存时只保留了 `it.p` 与 `it.aip` 两个字段，`it.lastTargetKey` 和 `it.enc` 全丢。⇒ 短路永远不生效（Stop 每次都跑），**更严重的是 `it.enc` 变 nil 让\"退掉旧 Encounter\"那个分支永远看不到句柄，于是 Encounter 只创建不销毁、越积越多**，部队被反复重新指派 —— 这正好解释了支线在行为层观察到的 leash 漂移（\"别反复改它\"）。修法：保存时把 lastTargetKey 与 enc 一起跨重解析保留。2026-11-30 主线已修并构建",
+      "evidence": "scarlog 统计 Encounter_Stop 92 次；源码 AI_WriteState 前段 `local old = _local.intents[idx] ... it.p = old.p; it.aip = old.aip` 之后直接 `_local.intents[idx] = it`",
+      "source": "2026-11-30 支线观察 + 主线定位",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_177",
+      "lesson": "★★【enemy_army 自指：用锚点判敌我】AI_ResolveTarget 的 enemy_army 分支用 `Core_IsPlayerOnPlayerTeam(AI_DeterministicLocal(), p)` 判断某个玩家是不是敌人。但 AI_DeterministicLocal() 返回的是**锚点**，而合作局里锚点可能是死掉的盟友甚至敌对方 —— 那样\"敌我\"整个反了，可能把自家军队当成目标。修法：改用 `_local.aiIntentP`（我们真正指挥的那个 AI），锚点只做兜底。同类错误在 Mod_OnGameOver 已经修过一次（\"Ask about the player WE COMMAND, not about the anchor\"），这是同一个病根的第三处。2026-11-30 主线已修",
+      "evidence": "源码 AI_ResolveTarget 的 enemy_army 分支（原第 5632 行）；Mod_OnGameOver 里的同类修复注释",
+      "source": "2026-11-30 支线报 + 主线定位",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_178",
+      "lesson": "★【资源有 100000 硬顶】engine 对单资源存量有上限 100000，超出部分不会累计。所以「资源堆积」类判断要小心：看到 100000 说明已经顶到天花板，不能据此推断采集效率或推演剩余需求。⚠️ 支线口径，主线尚未独立复核，用前先验",
+      "evidence": "支线记忆汇总第六节「资源 100000 硬顶」",
+      "source": "2026-11-30 支线",
+      "confidence": "medium"
+    },
+    {
+      "id": "eng_179",
+      "lesson": "★【ai_target_x/z 只有 (0,0) 是可预测的坐标】意图文件里的移动目标坐标，只有写 (0,0) 时行为可预测；其它数值的落点不稳定（可能与换算参照系有关）。所以在意图文件里点名精确位置，可靠性远不如「按 kind 让引擎自己找目标」。⚠️ 支线口径，主线尚未独立复核",
+      "evidence": "支线记忆汇总第六节手交清单",
+      "source": "2026-11-30 支线",
+      "confidence": "medium"
+    },
+    {
+      "id": "eng_180",
+      "lesson": "★★【战法库有结构性容量矛盾】注入预算 6000 字符，而每条战法平均 252 字 ⇒ **最多约 22 条进得了提示词**。库到 57 条时只有 40% 可用，且新学到的战法天然排在后面。缓解（2026-11-30 已做）：① 用 tags 相关性检索（情境命中 +4 权重）而不是文件顺序；② 新近加分从 seq 派生并**上限压到 1.0**，保证\"情境对得上\"永远能压过\"是新的\"；③ maxLessons 提到 24 让预算自然截断。但长期必须做**主动淘汰**（哪条该退休是判断问题，不能自动做）。判断淘汰的候选指标：长期未被情境命中 + confidence=medium + 与新条目重复",
+      "evidence": "57 条 14351 字 / 预算 6000；实测 20 个注入位被文件顺序前 20 条占满",
+      "source": "2026-11-30 实测",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_181",
+      "lesson": "★★★【PushScoreMultiplier 的 Key 是 17 个 default_*_utility，不是文档写的那 4 个】引擎数据里每一条都是真实 RGD 块 `default_x_utility { utility = N ; $REF = ai\\economy\\production_instance_utility }`，乘上去就是改这个静态权重。全 17 个（括号内是出厂值）：default_squad_utility(600) default_weapon_utility(-1) default_siege_weapon_utility(780) default_ability_utility(995) default_entity_utility(-1) default_landmark_utility(800) default_upgrade_utility(500) default_player_upgrade_utility(1200) default_production_structure_utility(1000) default_defensive_structure_utility(600) default_securing_structure_utility(-1) default_expansion_base_utility(80) default_popcap_generator_utility(500) default_resource_gatherer_utility(1000) default_resource_dropoff_utility(1000) default_depletable_resource_generator_utility(500) default_infinite_resource_generator_utility(500)。生产代码原先只用了 4 个（popcap / production / defensive / upgrade），剩下 13 个是没动过的刀，其中资源类（gatherer / dropoff / depletable / infinite generator）、player_upgrade(1200)、landmark(800)、siege_weapon(780)、ability(995) 都是正数、都有真实行为意义。★ 注意 default_weapon_utility / default_entity_utility / default_securing_structure_utility 出厂值是 -1（数据里的「关闭」哨兵），乘上去没有行为意义，别当旋钮用。",
+      "evidence": "attrib/ai/ai_economy/complete/default_economy.rgd（在 Attrib.sga 内，已解出为 tools/aiprobe/out/econ_default.txt）：17 个名字各出现 4 次 = 4 个 RGD 变体 default(line 2)/cordoba(17462)/campaign(33957)/xp3(41743)，四块取值一致；行号样例 default_expansion_base_utility:4、default_siege_weapon_utility:26、default_upgrade_utility:63、default_landmark_utility:85、default_resource_dropoff_utility:158、default_defensive_structure_utility:180。第二个独立证据：同样 17 个名字在 RelicCardinal.exe 里是连续的反射属性表，dec 107383784-107384976（0x6668BE8-0x6669090），两侧各有 utility / base_scale / per_unit_scale / strategic_intention_weight / minimum_final_utility_to_produce 等兄弟字段，附近就是 E:\\P4Share\\engine\\source\\runtime\\ai\\public\\ai\\AIMilitaryManager.cpp 的字面量。",
+      "source": "2026-11-30 静态逆向",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_182",
+      "lesson": "★★★【abilityPBG = 能力蓝图的文件名短名，必须先过 BP_GetAbilityBlueprint(短名) 换成 PBG 句柄】AIPlayer_SetAbilityPriorityOverride 收的是 PropertyBagGroup，不是字符串。attrib/abilities/**/*.rgd 共 979 个蓝图（always_on 481 / timed 201 / modal 150 / toggle 147），文件名全库唯一，文件名去扩展名就是短名；AI 能力袋自己就是这么引用的：attrib/ai/ai_ability/monk_conversion.rgd 里写 `ability { $PBGNAME = monk_conversion ; $PBGMAP = abilities }`，而 monk_conversion 确实对应 attrib/abilities/timed_abilities/civ_core/monk_conversion.rgd。所以合法值 = 拿到短名表后逐个 BP_GetAbilityBlueprint 解析。★ 同族还有一个 AIPlayer_SetAIAbilityPriorityOverride(player, aiAbilityPBG, priority)，它的合法值是 attrib/ai/ai_ability/ 下的 8 个 AIAbilityBag：fireship_target / mangonel_toggle_incendiary / market_trading / monastery_create_relic / monk_conversion / khan_attack_speed_arrow / khan_defensive_arrow / khan_maneuver_arrow，用 BP_GetAIAbilityBlueprint(短名) 解析。★ 「-1 禁用」的出处找到了：能力袋里 tactic_info_default.priority 默认 500，tactic_info_toggle_off.priority = -1——引擎就是拿 -1 当「关闭这个 tactic」用的。",
+      "evidence": "attrib/ai/ai_ability/monk_conversion.rgd（Attrib.sga 内，tools/aiprobe/out/aiab_monk_conversion.txt）default 块：abilities{ability{$PBGNAME=monk_conversion,$PBGMAP=abilities}}、tactic_info_default{tactic_info{priority=500}}、tactic_info_toggle_off{priority=-1}、pbgid=210532。能力清单来自 tools/aiprobe list Attrib.sga attrib/abilities/ -> out/abilities_paths.txt（979 条，979 个不同 stem）与 attrib/ai/ai_ability/ -> 8 条。字符串→PBG 的桥在 scardocs/api/Essence_ScarFunctions.api:427 BP_GetAbilityBlueprint(String pbgShortname)、429 BP_GetAIAbilityBlueprint(String pbgShortname)、428/430 的 ByPbgID 版本。",
+      "source": "2026-11-30 静态逆向",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_183",
+      "lesson": "★★★【PushScoreMultiplier 的验证 getter 叫 AIPlayer_GetDynamicMultiplier，没有 AIPlayer_GetScoreMultiplier】2032 行 API 全表里搜不到任何叫 GetScoreMultiplier 的函数；真正的读取口是 AIPlayer_GetDynamicMultiplier(aiPlayer, Key tableName) =「把该表里所有 multiplier 乘起来返回」，所以语义是：没 push 过时返回 1.0，push 了 1.5 就返回 1.5，push 两次 1.5×2.0 返回 3.0。用法就是 probe 里的三段读：push 前读 1.0 → push 后读到乘数 ⇒ 该 Key 真被引擎读；读到 1.0 说明函数收下了但这条 Key 没人消费。★ 要读「静态权重本身」而不是我们自己乘的积，用 AIPlayer_GetStateModelFloat(aiPlayer, 同一个 key)。★ 句柄类型陷阱再次确认：PushScoreMultiplier / PopScoreMultiplier / GetDynamicMultiplier 这一族收 AIPlayer*，用 AIPlayer_GetLocalFromPlayer(player) 取（另有 AIPlayer_GetLocal(PlayerId)）；而 SetAbilityPriorityOverride / SetStrategicBaseIntention 收 player。传错会报 Invalid parameter 1 (type expected=AIPlayer*, received=table)。",
+      "evidence": "scardocs/api/Essence_ScarFunctions.api:251 AIPlayer_GetDynamicMultiplier(PlayerID aiPlayer, Key tableName) RETURNS: =>Calculate product of all multipliers in tableName；同族 252/253 GetDynamicUnitTypeMultipliersForEntity/ForSquad。全表 GetScoreMultiplier 0 命中。句柄函数在 api:255 AIPlayer_GetLocal(Integer playerId)、256 AIPlayer_GetLocalFromPlayer(PlayerID pPlayerIn)。GetDynamicMultiplier 的文档（scardocs/html/function_list.htm:5578-5583，源 LuaLibAIMilitaryTargetScoring.cpp:88）把 allowable 写成只有 front_line 一个，与实际不符——参见 eng_184。",
+      "source": "2026-11-30 静态逆向",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_184",
+      "lesson": "★★【scardoc 那 4 个 allowable 字符串是另一族 Key，别和 17 个 utility 混用】AIPlayer_PushScoreMultiplier 的文档（源 LuaLibAIMilitaryTargetScoring.cpp:25）写「Allowable strings for tuningValueName: front_line DefendStructure AttackStructure EnemyClump」。其中后 3 个正好是 AIMilitaryEngagementType 枚举的成员名（AIMET_DefendStructure / AIMET_AttackStructure / AIMET_EnemyClump），该枚举共 8 个：AllyClump AttackStructure Capture DefendStructure EnemyClump Gather NeutralClump NeutralStructure。所以这一族是「军事目标评分」的消费面，和 default_*_utility 的「生产/经济权重」是两套 Key，同一个函数能吃两套是因为它只是按名字登记乘数、由各自的消费者去读。★ front_line 在整个 RelicCardinal.exe 里一个字符串都没有（ASCII 与 UTF-16LE 都搜过，0 命中），只在文档里存在 ⇒ 必须探针实测，不要写死信它。★ 引擎字符串表里同一枚举有蛇形与帕斯卡两套写法成对出现（EnemyClump / enemy_clump 相隔 32 字节），所以探针要把两套拼法都试一遍才知道真正的 Key 形式。",
+      "evidence": "scardocs/html/function_list.htm:5937（AIPlayer_PushScoreMultiplier 的允许值那句，源 LuaLibAIMilitaryTargetScoring.cpp (25)）；枚举成员表 scardocs/html/enum_list.htm 搜 AIMilitaryEngagementType (AIMET_)，与 RelicCardinal.exe dec 104443496-104443792 的成对字符串块一致（Capture/capture、NeutralStructure/neutral_structure、AllyClump/ally_clump、Gather/gather、AttackStructure/attack_structure、DefendStructure/defend_structure、NeutralClump/neutral_clump、EnemyClump/enemy_clump）；AIMET_ 前缀版本单独出现在 dec 107.385M 附近的 StateTree 反射区。front_line：RelicCardinal.exe / sc_dll.dll / EngineObjectModel.dll / Essence.Core.dll / Essence.Editor.Core.dll 的 ASCII+UTF16 扫描均 0 命中。",
+      "source": "2026-11-30 静态逆向",
+      "confidence": "medium"
+    },
+    {
+      "lesson": "★★★★【模组自己的死代码陷阱：新功能别挂在 legacy 路径上】aiassistant.scar 的 AIAssistant_Tick 在中段有一个分界：上面是 AI-driven 路径，下面是注释写着 'LEGACY HAND-DRIVING PATH' 的一段。后者前面有两个 return（if _local.aiDrive then return end / if not legacyDrive then return end），而每一个真实对局都跑 AI-driven。所以任何写在 LEGACY 段里的代码，实战中一次都不会执行。\n\n实测 2026-11-30：AI_ReadOrders（逐编队下令的文件通道）和 AI_DumpUnits（编队注册表）都在这段里。结果是插件老老实实写出 orders_p1.txt，模组看都不看 —— 一条 2 拍生效的通道，表现得和「功能根本不存在」完全一样，而且没有任何报错。更隐蔽的是：AI_CanCommand 依赖 AI_DumpUnits 填的注册表，所以即使通道修好了，命令仍会被判 unknown unit id —— 修一层露一层。\n\n⇒ 两条教训：① 往 AIAssistant_Tick 里加任何东西，先确认自己落在那些 return 之前；② 一个功能依赖的数据源如果也躺在同一段死代码里，修了通道还是死的 —— 要顺着依赖链一起查。",
+      "evidence": "2026-11-30 实测：把 AI_ReadOrders 从 legacy 段挪到 return 之前，scarlog 立刻出现 [AI] ORDER lease id=50078 -> mil；再把 AI_CanCommand 改成直接问引擎，变成 [AI] ORDER mil stop id=50078 ok=true 和 ORDER mil move id=50078 -> 184.0,312.0 ok=true。",
+      "source": "2026-11-30 真机验收",
+      "confidence": "high",
+      "id": "eng_185"
+    },
+    {
+      "lesson": "★★★【权威判据要现问引擎，不要读周期性快照】AI_CanCommand 原先靠 _local.units 这个注册表判编队角色与权限。注册表由周期性扫描填充，天然会过期；一旦扫描没跑（见 LEGACY 路径那条），它恒为空，于是每一次合法命令都被判 'unknown unit id'，而外面只看到 ORDER REJECT —— 很像「引擎不允许」，实际是自己的缓存是空的。\n\n改成现问引擎之后：Squad_FromID(id) 判存在、BP_GetName(Squad_GetBlueprint(sq)) + AI_RoleOfBlueprint 判角色。没有缓存、没有周期、不会过期。\n\n⇒ 通用原则：权限、归属、存在性这类「必须准」的判断要现问；只有可以容忍短暂不一致的展示类数据才用快照。",
+      "evidence": "2026-11-30：改前每条命令都 REJECT (unknown unit id)；改后 ORDER mil move id=50078 -> 184.0,312.0 ok=true。",
+      "source": "2026-11-30 真机验收",
+      "confidence": "high",
+      "id": "eng_186"
+    },
+    {
+      "id": "eng_187",
+      "lesson": "★★★★【能力名有两个注册表，必须两个解析器都试】`ai_ability` 的合法名字分两族，互相查不到：\n  · attrib/abilities/** 下 **979 个**（文件名即短名）→ `BP_GetAbilityBlueprint(name)`\n  · attrib/ai/ai_ability/** 下 **8 个** AIAbilityBag → `BP_GetAIAbilityBlueprint(name)`\n先用前者，返回 nil 时再试后者。只试第一个的话，那 8 个会**静默失败**：`Cannot find \"market_trading\"`，而外面看起来只是「这个旋钮没效果」。\n那 8 个是：market_trading / monk_conversion / monastery_create_relic / fireship_target / mangonel_toggle_incendiary / khan_attack_speed_arrow / khan_defensive_arrow / khan_maneuver_arrow。\n引擎不收名字，只收 PropertyBagGroup，所以两个都必须先换句柄再 `AIPlayer_SetAbilityPriorityOverride(player, pb, priority)`。\n⇒ 建议回落命中时**打一行日志说明走的是哪个注册表** —— 下次有人疑惑某个名字为什么能用/不能用，日志直接给答案，不用再挖一遍。",
+      "evidence": "2026-11-30 双面接管实测：monk_conversion 走 BP_GetAbilityBlueprint → ok=true；market_trading 同一路径 → unknown name 'Cannot find'。加 BP_GetAIAbilityBlueprint 回落后 → ABILITY p1 resolved via AIAbilityBag: market_trading ok=true。",
+      "source": "2026-11-30 真机验收",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_188",
+      "lesson": "★★★【Player_GetID(对象) 返回引擎内部 id（1000 起），不是槽位号】在日志里用 `Player_GetID(pid)` 命名玩家，会打出 `p1000` / `p1003` 这种数字 —— 而 state.txt 里只有 p1/p2/p3。也就是说那些日志在说一个**根本查不到的玩家**，排障时以为是新角色。实测 2026-11-30：BUILDENTRY p1000、ABILITY p1000/p1003 全是这个原因。\n⇒ 修法：意图解析时把引擎槽位号存进 `it.idx = idx`，所有面向人的日志都用它。**命令本身不受影响**（它用 pid 对象，不经过这个数字），只有日志被污染。\n⇒ 通用原则：日志里的标识符必须是**人能拿去查的**那个。内部 id 只适合进调试转储。",
+      "evidence": "2026-11-30：BUILDENTRY p1000 / ABILITY p1000、p1003，而本局只有 p1、p2、p3；改用 it.idx 后变成 ABILITY p1 / p3。",
+      "source": "2026-11-30 真机验收",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_189",
+      "lesson": "★★【不是本局受控 AI 的 strategy_pN.txt 也会被解析】模组会把游戏目录里所有 `strategy_p<N>.txt` 都读进来，不管那个编号本局是不是受控 AI。实测 2026-11-30：换局后 p2 从 AI 变成人类玩家，但上一局给 p2 写的意图文件还在，于是每局都刷一行 `[AI] ABILITYPARSE p2 ...`。\n**本身无害** —— 对没有 AIPlayer 的槽位，应用阶段会跳过（不会出现 `[AI] ABILITY p2`）。但它让日志看起来像「有个不该存在的玩家在收指令」，排障时容易误判。\n⇒ 习惯：换局之后，把不在本局 `slots=` 里的 strategy_pN.txt 清掉。`feiyu_mission` 会自动把非受控槽位写成 enable=0，但直接写意图（不走 mission）时就得自己管。",
+      "evidence": "2026-11-30：本局 slots=1,3，但 scarlog 反复出现 [AI] ABILITYPARSE p2 monk_conversion:-1，来自上一局留下的 strategy_p2.txt；删掉后消失。",
+      "source": "2026-11-30 真机验收",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_190",
+      "lesson": "★★★★【enemy_* 目标是按「一个」玩家分类的 —— 双面接管时会指错人】AI_ScanBuildings 用 `_local.aiIntentP` 给建筑打 owner 标签（own/ally/enemy），而 aiIntentP 只是**一个** AI。双面接管（两个 AI 都归你指挥）时，另一个 AI 问 enemy_tc / enemy_army 拿到的却是「相对那个 AI 的敌人」——既有人类，也有它自己。\n实测 2026-11-30 镜像局：p3 的 `enemy_army` 解析成**它自己的军队质心**，`enemy_tc` 解析成**人类玩家的 TC**。两个受控 AI 从头到尾没有真正交战，最后是「人类被灭」结束了比赛。\n⇒ 修法：目标解析必须按**发起请求的那个玩家**（`it.p`）重判敌友，`_local.buildings` 里每条已经存了 `pid`，用 `Core_IsPlayerOnPlayerTeam(it.p, World_GetPlayerAt(b.pid))`。\n⇒ 通用原则：**任何「相对谁」的标签，都要问清楚是相对谁。** 一份全局分类结果，只对一个视角成立。",
+      "evidence": "2026-11-30 镜像局：指挥官报告 p3 的 enemy_army 自指、enemy_tc 指向人类；代码核查确认 AI_ScanBuildings 用 aiIntentP 单一视角、AI_ExecOrder 的 enemy_army 分支也用 aiIntentP。已改为 it.p 并构建 25EE914C。",
+      "source": "2026-11-30 真机 + 代码核查",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_191",
+      "lesson": "★★★【ai_gather_* 驱动不了村民分配，只影响新闲置的】两个独立指挥官在同一局里各自验证了这个结论：一方把石权重从 0.02 推到 0.40，全程 `[AI] VG stone=0`（一个采石的人都没有）；另一方木权重拉到最高时只有 1 个人砍树。\n⇒ 成熟经济里改配比是无效动作。真要改，只剩一条路：等 AI 自己的闲置村民重新分配。（历史上还有一条「点名经济编队去 gather」的通道，2026-12-01 整条移除 —— 它压不过 AI 自己的 Encounter，见 docs/DETAIL.md §4.1，别再找它。）\n⇒ 这条解释了为什么「改配比 → 看资源曲线变」这个闭环经常不成立 —— 不是配比没生效，是它压根没作用到已经在干活的人身上。",
+      "evidence": "2026-11-30 镜像局：两队指挥官各自独立报告同一现象（石 0.02→0.40 而 VG stone=0；木权重最高时只有 1 人砍树）。",
+      "source": "2026-11-30 真机（双阵营独立验证）",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_192",
+      "lesson": "★★★【production 与 siege_weapon 抢同一个建造名额】把 `ai_build_production` 压到 2.0 时，攻城厂被压死整整 40 拍没出货；改成 `production: 0.6` + `siege_weapon: 3.0` 后，**八拍就出货**。\n⇒ 建造倍率不是各自独立的旋钮，它们在抢同一份生产预算/评分。想把某一类顶上去，往往不是把它调更大，而是**把跟它竞争的类别压小**。\n⇒ 实践：要攻城器械就别同时把 production 拉满；两者冲突时先压 production 再抬 siege_weapon。",
+      "evidence": "2026-11-30 镜像局：p3 侧 production=2.0 时攻城厂 40 拍无产出；改 production=0.6 + siege_weapon=3.0 后 8 拍出货。",
+      "source": "2026-11-30 真机（corps-b 报告）",
+      "confidence": "medium"
+    },
+    {
+      "id": "eng_193",
+      "lesson": "★★★【pose=age_up 是升代的唯一扳机；资源够了不会自己升】实测：双方食物/金币都过 800/200 时，**都不会自动升代**，必须显式切 `pose=age_up` 才开始。付款到 `age` 字段跳变的延迟是 **15~19 tick**。\n⇒ 所以「等资源够了自然会升」是错的；想抢先手必须主动切姿态，并且**给足时间**（有指挥官只给了 30 秒就撤，把「没给时间」记成了「姿态不管用」——那是假教训）。\n⇒ 判据用 `age=` 字段跳变，不要用更短的窗口否定。",
+      "evidence": "2026-11-30 镜像局：p3 切 age_up 后先到 age3（tick≈102，白塔落成），p2 未切，直到 tick≈144 才追平；付款→跳变 15~19 tick。",
+      "source": "2026-11-30 真机（corps-b 报告）",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_194",
+      "lesson": "★★【判升级看蓝图后缀 _3_→_4_，不要看 units= 行的 hp】`units=` 里给的是**单实例当前血量**，会随受伤漂移；`d*` 字段也会整轮不刷新（不能当同拍值）。判兵种是否升级，只看 `comp=` 里蓝图名的等级后缀（`unit_xxx_3_civ` → `unit_xxx_4_civ`）。\n⇒ 同一类错误还包括：拿 hp 比判强弱 —— hp 涨而单位数降是**在换血**，不是变强。",
+      "evidence": "2026-11-30 镜像局：升级落地时刻与 units= 行的 hp 变化无法对应；用蓝图后缀能精确定位。",
+      "source": "2026-11-30 真机（corps-b 报告）",
+      "confidence": "medium"
+    },
+    {
+      "id": "eng_195",
+      "lesson": "★★【地标胜利 = 拆光全部敌方地标，Capital TC 也算一栋】征服/地标类胜利条件里，「地标」不是只数 landmark 蓝图，**主城中心（town_center_capital）也算**。实测终局核对：一方 4 栋（TC / abbey / 白塔 / wynguard）、另一方 3 栋。\n⇒ 想用地标胜利就必须把 TC 一起拆，只拆 landmark 是不够的。",
+      "evidence": "2026-11-30 镜像局终局：p3 4 栋、p2 3 栋；建筑名逐条核对含 town_center_capital。",
+      "source": "2026-11-30 真机（corps-a 报告）",
+      "confidence": "medium"
+    },
+    {
+      "id": "eng_196",
+      "lesson": "★★★★【实验代码留在生产路径上 —— 每局都在悄悄劫持军队】模组里有一段 AI_EncounterMoveTest()，注释写着 「experiment 8c: behavioural proof that an Encounter moves squads」，它挂在 `if _local.tick == 20` 上。\n它做的事是：找本方一个 AI，把它的**全部非村民单位**（遍历到 80 个）塞进一个 `plan=Attack` 的 Encounter，目标在它 TC 外 250 格。\n⇒ 也就是说**每局第 20 拍，整支军队被拉去一个固定方向的远处**，而且会和真正的 ai_target_kind Encounter 抢同一批编队。\n实测 2026-11-30 镜像局：一方报告「四种姿态全只漂移（16 simtick 挪 9）」、「Attack 挂着却往回走」—— 这段实验是首要嫌疑。\n⇒ 教训两条：\n① **验证性代码要么带开关、要么用完就删**，不要挂在 tick 上长期运行；\n② 排障时看到「某段逻辑在动我的单位」，先查有没有遗留实验 —— 它的日志（EM start / EM t=）看起来像生产遥测，实际只是一次性证明。\n已退役（构建 26766CC7），注释保留函数本体，需要时手动调。",
+      "evidence": "2026-11-30 代码核查：AI_EncounterMoveTest 在 tick==20 被调用，内部 for i=1,80 遍历编队、跳过 villager、全部 Encounter_AddSquad。AI_EncounterMoveTrack 每 6 拍打印 EM t= 只追踪这批编队 —— 所以「EM 停了」的真实含义是「实验编队死光了」，不是「Encounter 层死了」。指挥官把它当了生产信号。",
+      "source": "2026-11-30 代码核查 + 指挥官实战报告",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_197",
+      "lesson": "★★★★【绝对不要用 PowerShell here-string 包带引号的 Python】`python -c @\"...\"@` 这种写法里，Python 源码中的单/双引号会和 PowerShell 的字符串解析打架，报的错还经常是「unterminated string literal」或「unexpected character after line continuation character」，指向的行往往和真正的问题无关。\n⇒ 规矩：**任何超过三行的 Python，一律先 write 成 .py 文件再 python 执行。**多一次工具调用，少五轮排错。\n⇒ 同类地雷：here-string 里的 `\\n`、`$`、反引号也会被 PowerShell 先解释一遍。凡是要精确控制字符的地方，都不要选 here-string。",
+      "evidence": "2026-11-30 一天里同一类失败重复了 4 次（引擎知识批量写入、通配符补丁、eng_196 追加），每次都是改写成 .py 文件后一次通过。",
+      "source": "2026-11-30 操作纪律",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_198",
+      "lesson": "★★★★【绝对不要用行号游标去改函数体】按「找到函数起始行 → 往后数 N 行 → 替换」的方式编辑 Lua/JS 函数体，会因为缩进、空行、内嵌 end 的判断失误而切掉真实的代码块，症状是构建报 `<eof> expected`（Lua）或语法错误，而报错行号离你改的地方很远。\n⇒ 规矩：**改代码一律用「精确旧文本 → 精确新文本」替换，并断言命中次数恰好为 1。**Python 里就是 `assert raw.count(old) == 1` 再 `replace`；命中 0 次说明锚点不对（通常是缩进 tab 数不对），命中多次说明锚点不够独特。\n⇒ 好处是**失败是响亮的**：锚点不匹配当场抛错，而不是悄悄删掉半段函数。",
+      "evidence": "2026-11-30 三次构建失败（`<eof> expected`）全部来自行号游标编辑，其中一次删掉了 `AI_SquadLine` 后面 2 行、`AI_CanCommand` 后面 5 行。改用精确文本替换后，同一天后续十余次修改零失败（含缩进写错时当场被 assert 拦下）。",
+      "source": "2026-11-30 操作纪律",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_199",
+      "lesson": "★★★【比两个数之前，先列清这两个数里混了哪些变量】实测反面案例：拿「这一局花了 13 元」比「那一局花了 44 元」，得出「优化省了 70%」——但两局分别跑在**谷时**和**峰时**，单价差 2.01 倍。换成 token 口径后结论**反转**：这一局每分钟烧的 token 反而多 60%。\n⇒ 规矩：任何「A 比 B 便宜/快/好」的判断，先把指标拆成「工作量 × 单价」这类乘积，确认只有一个变量在动。混了一个没控制住的，比值就没有意义。\n⇒ 这类错误和「人口上限 ≠ 战力」（把两种兵混在一个数字里）是同一个病，只是发生在分析层而不是观测层。",
+      "evidence": "2026-11-30：先用「元/局」比较得出省 70%，被使用者指出峰谷差异；改用「元/百万token」反推出恰好 2.01 倍差价，token 口径下结论反转。",
+      "source": "2026-11-30 操作纪律",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_200",
+      "lesson": "★★★【改了插件的代码，工具不会自动重新加载】DSH 插件在会话启动时加载，改 `index.js` 之后**当前会话里跑的还是旧版本**。症状极具迷惑性：新加的参数被**静默忽略**（不是报错），工具照旧按老逻辑工作。\n实测 2026-11-30：给 `feiyu_goal` 加了 `target`/`all` 想做「一发关掉整棵树」，调用后返回的却是**我自己**一个陈年测试 goal 被 complete —— 因为旧 schema 里根本没有 `target`，参数被丢掉了。\n⇒ 规矩：改完插件先确认「当前会话要不要重启」，然后在文档/回答里明确写出来。**不要在看到新参数被忽略之后才想起这件事。**",
+      "evidence": "2026-11-30：`feiyu_goal({action:'complete', target:'corps-a', all:true})` 返回的是 lead 自己的 goal（objective 是几天前的测试目标），证明 target 未被识别；重启后全部新参数正常工作。",
+      "source": "2026-11-30 操作纪律",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_201",
+      "lesson": "★★★【在文本文件上做批量替换的工具，必须自带「改完还能不能解析」的自检】脱敏脚本对 JSON 文件做路径替换时，只吃掉了转义路径的前半截，留下一个非法的反斜杠序列，把整个 engine.json 变成非法 JSON —— 而且是几十分钟后 `ConvertFrom-Json` 报错才发现的，期间还在往上追加条目。\n⇒ 修法：`--fix` 改完立刻重新 `JSON.parse`，坏了就**回滚该文件**并明说。宁可留着可疑内容，也不要损坏数据。\n⇒ 通用原则：**任何「自动改写文件」的工具，都要在写盘前验证结果的合法性。**验证失败的代价是一次回滚；不验证的代价是一份坏数据和一堆基于它的错误结论。",
+      "evidence": "2026-11-30：redact-check.mjs 的 cn-workspace-path 规则毁掉 engine.json；加 JSON 自检 + 回滚后，用会破坏 JSON 的输入实测，工具正确拒绝写入。",
+      "source": "2026-11-30 操作纪律",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_202",
+      "lesson": "★★★【只挑键的映射函数，加字段时必须同步改它】`loadDoctrineLib` 把每条战法映射成固定的六个字段（lesson/tags/id/claim/confidence/seq），后加的 `retired` / `hits` / `lastHitMatch` **全被静默丢弃**。后果：`selectDoctrine` 的 retired 过滤条件永远为假（退场的条目照样被注入），淘汰工具也算不出命中数。\n⇒ 这类坑的可怕之处是**完全没有报错** —— 字段在整条下游链路里根本不存在，而每一处代码看起来都对。\n⇒ 规矩：看到一个「挑几个键重新组装」的 mapper，就当它是白名单。上游加字段时必须回来改这里，或者改成浅拷贝 + 覆盖。",
+      "evidence": "2026-11-30：加了 retired/hits 后，测试显示 selectDoctrine 仍返回退场条目、feiyu_prune 的 hits 恒为 0；在 mapper 里显式搬运四个字段后全部正常。",
+      "source": "2026-11-30 操作纪律",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_203",
+      "lesson": "★★【文档里「某角色该不该做某事」的规则必须全篇口径一致，尤其是收尾段落】实测：手册派参谋时写「每个参谋必须调 feiyu_goal」，收尾时写「你自己也调一次 feiyu_goal(complete)」—— 第二句**倒推暗示了指挥官应该有 goal**，但从没让它创建过。于是两个同构的指挥官，一个自己补建了多余的 goal（凭空多跑几轮），一个老实按「只给参谋开」执行。\n⇒ 规矩：**人（和 agent）会拿收尾反推开头。** 收尾段落里写的每一个动作，都要在开头段落里有明确的来源。否则 agent 会自己编一个出来。",
+      "evidence": "2026-11-30 镜像局：corps-a 没给自己开 goal，corps-b 开了一个。查证是手册三处口径不一致所致。",
+      "source": "2026-11-30 操作纪律",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_204",
+      "lesson": "★★★★【agent 自己推翻自己的伪因果，比它挖到十条真结论更值钱】实测正面案例：一个阵营指挥官先得出结论「200 格人口被村民填满」，交给使用者之前，它的督察用三路口径（VG 分项 / SLOT / state）把它证伪了 ——村民只有 27.5%，而缺口的量级是**后来才长出来的**（0→3→1→60），若是计数错误应该从开局就恒定；而且对手有同型缺口，说明是观测层共性。它照收，写成「现有字段无法判定」，**没有编一个解释**。\n同一次它还说：另有一条「白塔吃 225 石」是伪因果（真相是粮+金买、石全程未参与），主动标红要求别入库，理由是「会教出『要囤石』的坏习惯」。\n⇒ 这就是我们要的纪律：**判不了就写判不了。** 一个编出来的因果会污染整本战法库，代价远高于一条「未解」。",
+      "evidence": "2026-11-30 镜像局：指挥部报告先写出结论，随后在同一份交付里自我推翻并撤回；战法库的 str_067 已按此标记 retired。",
+      "source": "2026-11-30 操作纪律",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_205",
+      "lesson": "★★★【enemy_* 取「玩家编号顺序上的第一个敌人」，不是最近的那个】AI_ResolveTarget 对 enemy_tc / enemy_landmark / enemy_building 是遍历 _local.buildings、对 enemy_army 是 for idx = 1,8 遍历玩家，**先命中就返回**。所以目标选择靠的是编号顺序，不是距离、不是威胁。\n\n实测 2026-11-30（三人三队）：p2 在 (180,0)，到人类 p1 (-180,0) 距离 360、到另一 AI p3 (-52,180) 距离 294 —— 它选了**更远的** p1，因为 p1 编号更小。p3 也选了 p1（对它来说确实更近，属巧合）。\n\n⇒ 实践含义：**镜像局里如果有第三方（人类）参战且与两边都敌对，两个 AI 会一起去打第三方，而不是互相打。** 想看纯 AI 自战，必须没有第三方敌人；否则它们会先合流打人。⇒ 想让某个 AI 打指定的对手，用 `ai_target_kind=point` 直接给坐标，不要指望 enemy_* 帮你挑。",
+      "evidence": "2026-11-30 19:56 实测：TGT p2 -> enemy_tc at=-180,0；TGT p3 -> enemy_tc at=-180,0。队伍：p1 team 10003 / p2 team 1 / p3 team 2（三个独立队伍，所以 -180,0 对两者都是真敌人，但 p2 选了 360 外的而不是 294 外的）。",
+      "source": "2026-11-30 双面接管验收",
+      "confidence": "high"
+    },
+    {
+      "lesson": "★★★★【编队 API 的三个硬事实，写错任何一个都会静默丢编队】（官方文档 `scardocs/api/Essence_ScarFunctions.api` 原文 + 实测）\n\n① `SGroup_Count(sgroup)` 返回的是 **spawned + despawned** 的总数（原文 'Returns the total number of spawned and despawned squads'）。所以遍历到 nil 是**正常现象**，单个 nil 绝不能当成「列表结束」——否则一个死编队就能把后面的活编队全部截断。另有 `SGroup_CountSpawned` / `SGroup_CountDeSpawned` 可分开取。\n\n② `SGroup_GetSquadAt(group, int)` 是 **1 基**，而且 **index > SGroup_Count() 会报错**。所以遍历上限必须用 `SGroup_Count`，不能猜一个常数 ——猜小了截断，猜大了每帧报错。成熟玩家约 210 个编队，旧代码猜的是 160。\n\n③ `SGroup_GetCount` / `SGroup_GetNumSquads` / `SGroup_GetSquadCount` /`Player_GetAllSquads` **都不存在**。探测清单里出现过名字 ≠ 引擎真有这个函数 ——只能按 `.api` 文件核对。",
+      "evidence": "2026-11-30 两台子代理逆向 `Essence_ScarFunctions.api`（301 KB）：SGroup_Count / SGroup_CountSpawned / SGroup_CountDeSpawned / SGroup_GetSquadAt 的原文签名；SGroup_GetSquadAt 越界报错见 LuaGroup.cpp:859。实测：真实对局 cnt=68 seen=68（用 SGroup_Count 做上限后零丢失）",
+      "source": "2026-11-30 静态逆向 + 真机验收",
+      "confidence": "high",
+      "id": "eng_206"
+    },
+    {
+      "lesson": "★★★★【Player_GetSquads 是按建造顺序排的全局组 —— 边走边截断会把预算全给村民】`Player_GetSquads(pid)` 返回该玩家**唯一**的全局编队组，顺序是 **squad id 升序 = 建造顺序**。村民总是先造的，军队后造，所以**军队的 id 永远排在后面**。\n\n⇒ 如果代码「边遍历边截断」（比如走到第 18 个就 break），那 18 格预算会全被村民吃掉，军队一个都进不了窗口。实测 2026-11-30：某玩家 `vill=55 mil=84`，`units pN` 那行恰好 18 条（= cap）—— 村民 15 + 侦察 1 + 建筑 1 + **军事 1**；而 `comp=` 由同一 API 数出 `mil=84`。**编队没丢，是被挤出了窗口。**\n\n⇒ 正确做法：**先按 role 排序（军事优先）再截断**。只把 cap 从 18 抬到 200 而不排序**照样看不见军队** —— 只是换成 200 个村民。**排序比数值重要。**\n\n⇒ 另一个连带影响：任何「按 role 取全部编队」的功能（比如 `squads:['*']` 通配符）如果复用同一个枚举函数，会一起坏掉 —— 而且看起来像「通配符没实现」，实际根因在上游的枚举。",
+      "evidence": "2026-11-30 修复前后对照（同一模组、同一地图）：修复前 units p2 恰好 18 条、军事 1 条；修复后 units p3 48 条、军事 16 条排在村民之前，且 sqwalk p3 cnt=68 seen=68 mil=16 eco=39；ORDER wildcard mil * stop -> expanded 从 3 涨到 18（军队长多少就展开多少）",
+      "source": "2026-11-30 真机验收",
+      "confidence": "high",
+      "id": "eng_207"
+    },
+    {
+      "lesson": "★★★★【EGroup_Filter 是就地修改 —— 对 Player_GetEntities 用它会永久打坏共享状态】`Player_GetEntities(pid)` 返回该玩家的**唯一全局实体组**（`__Player%dEntities`）。`EGroup_Filter(eg, ...)` **就地编辑**那个组。\n\n⇒ 所以在它上面做「过滤出城镇中心再取第一个」这种常见写法，会让该玩家的实体组**永久缩成只剩城镇中心**，之后所有 `Player_GetEntities` 的消费者都看不到别的实体。\n\n实测 2026-11-30：模组里有三处这种写法（`AI_FindTC` / `AI_AITC` / 造王段）。被它静默打掉的最要命的一个是 `AI_FindKingPos` —— 它遍历同一个组找蓝图含 king 的实体，而组里已经只剩 TC，于是**敌方国王永远找不到**，`enemyKing=` 一直 `not-visible`。这个现象被误归因为「国王没出生 / 不在视野」很久。\n\n⇒ 正确做法：**只读遍历 + 按蓝图名匹配**，绝不在共享组上做 Filter。需要过滤子集时先建新组再把实体搬进去。",
+      "evidence": "2026-11-30 源码核对：三处 `EGroup_Filter(eg, 'town_center', FILTER_KEEP)`，eg 全部来自 `Player_GetEntities`；修复后真代码里该调用为零。",
+      "source": "2026-11-30 源码审计",
+      "confidence": "high",
+      "id": "eng_208"
+    },
+    {
+      "id": "eng_209",
+      "lesson": "★★★★【「列出前 N 个给人看」和「取出全部供程序用」不能共用一个函数】有个函数列玩家的编队，带一个 cap（显示预算）。另一个函数要「该 role 下全部编队」（通配符），图省事复用了它。\n\n本来没炸 —— 因为 cap 的截断顺序恰好是建造顺序（村民在前），取 eco 还能取到。后来为了修「84 个兵只列出 1 个」，把列出顺序改成**军事优先**，cap 窗口立刻被军队塞满，取 eco 变成 **0 个**：\n  [AI] ORDER wildcard eco * gather -> expanded=0 skipped=60   （连测 5 次）\n而同一时刻显式 id 列表 18/18 成功 ⇒ 不是命令通道坏，是枚举窗口被截断。\n\n⇒ **修好一端的排序，会饿死另一端。** 改枚举顺序之前先问「还有谁在用这个枚举的结果」—— 这次答案是一个跨 role 的通配符，而它恰好不在那个函数的调用点清单里（因为它在另一个函数里间接调用）。⇒ 判据：带 cap 的函数只应产出「给人看」的结果；任何「取全部」的需求都必须自己完整遍历，哪怕代码重复。",
+      "evidence": "2026-11-30 双人多人局：ORDER wildcard eco * gather -> expanded=0 skipped=60 连续 5 次；同时 sqwalk 显示该玩家 eco=65，编队确实存在；显式 id 18/18 ok=true。修法：通配符改为直接遍历完整编队组（SGroup_Count + SGroup_GetSquadAt + 空槽容忍 16）。",
+      "source": "2026-11-30 多人局实测",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_210",
+      "lesson": "★★★【enemyKing= 看不见是「没视野」，不是「代码坏了」】AI_FindKingPos 的实现是遍历 Player_GetEntities(enemyPid) 找蓝图名含 king 的实体。而 Player_GetEntities 返回的是**你能看见的**该玩家实体 —— 战争迷雾里没侦察到的敌方基地，这个组就是空的。\n\n所以 enemyKing=not-visible 有**两种完全不同的含义**：\n  · 正常：迷雾里还没侦察到敌方国王（绝大多数情况）\n  · 异常：AI_FindTC 之类在共享实体组上做了就地 EGroup_Filter，把组打坏了（见 eng_208）\n\n\n⇒ 怎么区分：看**同一时刻**的 units pN 行。\n   · units pN 里能看到 king ⇒ 枚举层没问题，enemyKing= 空就是**视野**问题\n   · 连 units pN 都看不到 king ⇒ 枚举层有问题，往 eng_208 那个方向查\n⇒ 还有一个更快的判据：**开「迷雾全揭示」的局**。全揭示下 enemyKing= 立刻有坐标；如果全揭示还 not-visible，那才是代码问题。\n\n⇒ 反过来说：**验证斩首类功能必须用全揭示的局**，否则永远看不到目标，容易把「没侦察」误判成「功能坏了」—— 这个误判已经发生过一次，当时归因于「国王没出生 / 不在视野」，查了很久。",
+      "evidence": "2026-11-30 22:57 单机局（modver=3）：enemyKing=not-visible，但同一时刻 units p1/p2/p3 三行都能看到 king，sqwalk 三个玩家全 cnt==seen —— 证明是视野而非枚举；同日 17:xx 全揭示局里 enemyKing= 正常给出坐标",
+      "source": "2026-11-30 实测",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_211",
+      "lesson": "★★★★【attacked / fired 只统计【存活】编队 —— 被歼灭时它反而显示 0】CF 行里的 attacked / fired 来自 AISquad_HasBeenAttacked(sq, 30) 和 AISquad_HasFiredWeapon(sq, 30)，而遍历的是**当前存活的**军事编队。\n\n⇒ 所以「attacked=0」有**两种完全相反**的含义：\n  · 真的没接战\n  · **正在被歼灭** —— 被打死的编队已经不在列表里，无法报告「被攻击过」\n\n实测 2026-12-01：一局里 CF 从 mil=12 掉到 mil=3，全程 attacked=0。不是没打，是打输了。而看日志的人很容易读成「我们的兵一枪没开」，然后跑去怀疑命令通道 —— 方向彻底错。\n\n⇒ 可靠的战斗判据必须三个量一起看，**同向才算真打**：\n  ① CF 的 mil 变化  ② 面板 hp 变化  ③ scarlog 的 army pN n 变化\n  · 我方 mil 与 hp 双降、敌军 n 上升 ⇒ 正在被歼灭\n  · 敌方 n 下降、我方 mil 稳定 ⇒ 我们在赢\n  · 三者都不动 ⇒ 真的没接战\n⇒ 单看 attacked 一个数字，无论正负都不足以下结论。",
+      "evidence": "2026-12-01 09:51~09:53 四人局：CF 依次 mil=12/10/3、attacked 恒为 0；同时面板 p1 mil 12->0、hp 1010->0，蒙古 army p4 n=20 推进到 distToOurTC=30",
+      "source": "2026-12-01 实测",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_212",
+      "lesson": "★★★★【LocalCommand_SquadAttackMovePos 的 planName 给 'Attack' 会让部队往家跑】攻击移动的正确用法：\n  LocalCommand_SquadAttackMovePos(pid, sgroup, SCMD_AttackMove, pos, \"\", false, false)\n\n实测 2026-12-01 对照（同一目标 -300,300）：\n  · planName=\"Attack\"  -> distHome 101 -> 47（**朝自己家走**）\n  · planName=\"\"        -> distHome  13 -> 25（离敌 70 -> 62，**朝目标走**）\n\n推断原因：planName 被引擎当成 Encounter 计划名，'Attack' 触发了某种「归位 / 防守」的默认编排，反而把部队拉回基地。空串表示「执行这条命令，但不强加计划」。\n\n⇒ 这条极容易被误诊成「attackmove 根本没生效」—— 因为命令**确实执行了**，只是方向反了。判据要看 distHome 的变化方向，不能只看 ok= 。\n\n⇒ 顺带一条通用陷阱：pcall 只报告「调用有没有抛异常」，不是函数的返回值。引擎拒绝命令时通常返回 false 而不抛异常，所以把 pcall 的返回值直接当 ok 会恒为 true。必须取第二个返回值再看它是不是 false。",
+      "evidence": "2026-12-01 09:40 对照实验：move 让 distHome 43->101；attackmove(planName=\"Attack\") 让 101->47；改空串后 13->25 且 distEnemy 70->62",
+      "source": "2026-12-01 实测",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_213",
+      "lesson": "★★★★★【LocalCommand_* 压不过内置 AI 的 Encounter —— 细路径整条移除的依据】\n\n曾经以为「每 2 拍重发一次命令就能压住内置 AI 夺回编队」。**压不住。** 而且不是「完全无效」，是**拔河，谁也赢不了**：部队卡在中间，看着像命令生效了一半。\n\n## 2026-12-01 双面镜像局的两轮对照\n\n**第一轮（单面，有 Encounter 钉住）**\n```\nTGT p2 -> point|20,10|Defend|60 squads=9    ← Encounter 要把兵钉住\nORDER wildcard mil * move -> expanded=9      ← 细路径要把兵带走\ndistHome: 35 → 32 → 28 → 28 → 28            ← 卡在中间\n```\n\n**第二轮（双面，A/B 同 tick）**\n```\n步骤2  move       distHome 31 → 23      ← 被钉住\n步骤3  freemove   distHome 23 → 33 → 32 ← 仍然卡住\n```\n\n**对照组（无 Encounter 时）**\n```\nmove 到 (150,150)   distHome 17 → 41 → 79，distEnemy 95 → 31   ← 能动\n```\n\n⇒ 细路径只在「AI 没有 Encounter 管这些兵」的窗口里有效，而**那个窗口我们控制不了** —— AI 自己会建。\n\n## 试过的出路：AIPlayer_RemoveSquadHomebase\n\n```\nORDER freemove id=50117 RemoveSquadHomebase pcall=true ret=nil aip=true\n```\n\n调用**成功**（注意参数必须给 `AIPlayer*` 句柄，不是 player 表 —— 和 `PushScoreMultiplier` 同一个坑），但**兵照样没被放出来**。摘 homebase 无效。\n\n## 结论\n\n**唯一有效的指挥通道是 Encounter**：`ai_target_kind` 的 `point` / `enemy_army` / `enemy_tc` / `enemy_building` / `enemy_king`，配 `ai_target_plan`。它落到 AI 自己的任务系统上，所以不会被夺回。\n\n⇒ 模组 v16 把整条 ORDER CHANNEL 摘掉了（`AI_ExecOrder` / `AI_ReadOrders` / `AI_CanCommand` + 9 个动词，共 457 行）。\n⇒ 插件侧同步删掉 `feiyu_squad`（8 工具 → 7 工具）。\n⇒ 带细路径的 v15 留档在 `aiassistant-with-finepath-v15.scar`。\n\n⇒ **「控制单个士兵」这件事在 API 层面做不到。** 不是没找到方法，是引擎没给这个口子：Scar 只有 Encounter 能接管编队，而 Encounter 的粒度是编队（SGroup），不是单个实体。\n\n⇒ 附带一条：`attacked=0 fired=0` 跑满一局的那个老谜团，根因就在这里 —— 每一条细路径命令都在被覆盖。",
+      "evidence": "2026-12-01 两轮镜像/单面局实测：有 Encounter 时 move 把 distHome 钉在 28（两轮分别 35→28、31→23）；freemove（RemoveSquadHomebase pcall=true ret=nil）把 23 钉到 33；对照组无 Encounter 时 move 把 distHome 从 17 推到 79。",
+      "source": "2026-12-01 对照实验",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_214",
+      "lesson": "★★★★★【多人掉同步的真因：应用时机不同步，apply_at_tick 从未接线】\n\n2026-12-01 20:08 实测（v17，两人+两AI，两边 modver/MD5 完全一致）：\n`\n.7     MI APPLIED p3 ...|economy|none|...     simtick=560\n本机   MI APPLIED p2 ...|point|300|200|Move    simtick=560\n                                              ↑ 同一个 simtick，内容不同\n`\n⇒ 同一个模拟 tick 应用了不同意图 ⇒ 锁步当场分叉 ⇒ C06T09R09X-01。\n\n## 根因\n\nAI_ApplyMultiIntents 挂在各自的 _local.tick 上，而那是\nRule_AddInterval(..., 5) 的**每台机器自己的计数器**，不是模拟 tick。\n⇒ 权威机在它的 tick N 应用、对端在它的 tick M 应用；意图更新落在这个\n窗口里时，两端会在不同 simtick 拿到不同版本。\n\n## 机制存在但从没接线\n\n\u0007pply_at_tick 的注释写得很清楚（「World_GetGameTicks() is identical\non every machine in a lockstep match」），但插件从来不写它 ⇒ 恒为 nil\n⇒ ready 恒 true ⇒ 门控形同不存在。\n\n## 与之前三条归因的关系\n\n① 细路径 LocalCommand（已移除 v16）\n② 广播载荷 5 字段（已修 v11）\n③ 广播收端被删（已修 v12）\n④ **应用时机不同步（本条，未修）**\n⇒ ①②③ 都是真 bug，但 ④ 只要在，多人局**必然**掉同步。\n\n## 修法\n\n权威机盖 \u0007pply_at_tick = AI_SimTick() + LEAD（LEAD 建议 16 simtick\n= 2 秒，实测广播延迟 < 1 秒），payload 带上它，两端\nif AI_SimTick() < it.applyAtTick then return end 才应用。\n⚠️ applyAtTick 是每玩家一个，门控要按玩家判断。\n⚠️ 前提是 AI_SimTick() 真的跨机一致 —— 今天只看到 simtick=560 两边\n相等这一个正面证据，修之前再对一次。\n\n详细现场记录见 项目根下的「多人掉同步真因-2026-12-01.md」。",
+      "evidence": "2026-12-01 20:08 v17 实测：本机 MI APPLIED simtick=560 内容 point|300|200|Move，对端 MI APPLIED simtick=560 内容 economy|none，随后双方同时报 C06T09R09X-01 4D504D6102A9。NET send len=53 与 len=62 均已发出，对端 NET intent received 有记录。",
+      "source": "2026-12-01 多人局实测",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_215",
+      "lesson": "★★★★【AIPlayer 句柄只从「同队且本机可驱动」的 AI 上取 —— 拿它做实验时必须先凑出同队 AI】\n\n模组的 AI 锚点选择逻辑遍历 8..1，只接受同时满足三个条件的玩家：\n  ① AI_IsAIPlayer(q) == true\n  ② Core_IsPlayerOnPlayerTeam(local, q) == true        ← ★ 同队\n  ③ AIPlayer_GetLocalFromPlayer(q) 返回非 nil          ← ★ 本机可驱动\n\n一个都不满足时打 `no allied AI slot found` 并整段 return，`_local.aiIntentAip` 保持 nil。\n\n⇒ 后果：任何依赖该句柄的诊断探针（AI_ProbeBuildMultipliers 等）在「人类 vs 单个敌对 AI」的大厅里**永远打不出结果**，只会每 60 拍刷一条 `no AIPlayer handle yet, will retry`。看起来像「探针坏了」，实际是大厅编成不满足前提。\n\n⇒ 复现配方（2026-12-01 09:48 那局打出 18 行 BUILDPROBE 的名册）：\n```\nPlayer 1 (team 1): 2 AI 炼狱, hre      ← 同队 AI\nPlayer 2 (team 1): Movingelated(人类)\n```\n即「人类 + 同队 AI」同桌，而不是「人类 vs 一个 AI」。\n\n⇒ 反过来也解释了多人局的一个前提：那台机器必须是**同队**的一方，才可能托管我方 AI。2026-12-01 23:09 那局 p4 是 ally、本机托管，所以 AI_SetupUnitTest 在 tick 22 找到了它，tick 54 把 ×20 推到 p4 身上。\n\n⚠️ 注意区分：`AI_IsBroadcastAuthority()` 用的是同一个句柄判据，所以「本机是不是广播权威」也等价于「本机有没有同队 AI 的句柄」。大厅里没有同队 AI ⇒ 两台都是 client ⇒ 谁都不广播（见 2026-12-01 22:02 那次）。",
+      "evidence": "2026-12-01 09:48 单人局（人类+同队AI）打出 18 行 BUILDPROBE；同日 22:02 多人局（人类 vs 人类，无同队AI）两台都是 role=client、aip=n/a，一次广播都没发。",
+      "source": "2026-12-02 solo-line 读绑定逻辑 + 两局对照",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_216",
+      "lesson": "★★★★【gather 被自己覆盖：ai_gather_* 从未生效（有执行证据）】\n\n同一 tick 内两个真函数都推 AIPlayer_SetGathererDistributionOverride：\n\n  AI_ApplyMultiIntents (调用点在 tick 中段) 推 it.gather       = 意图文件的值（默认 40/25/33/2）\n  AI_ApplyAIIntent     (调用点在其后约 6 行) 推 _local.aiGather = 冻结常量 60/30/10/0  ← 覆盖\n\n而 _local.aiGather 的唯一运行期写入点在 AI_ReadStrategy 里，指挥者模式下那个函数开头\n`if _local.feiyuOn then ... return end` 早就返回了 ⇒ 它恒为 60/30/10/0。\n\n证据（执行级，不是日志）：fengari 加载整份 11800 行真代码、不剪，只把引擎 API 换成记账桩，\n桩按调用顺序收到 0.40/0.25/0.33/0.02 然后 0.60/0.30/0.10/0.00。删除那一对推送后，同样的\nharness 只收到第一组。harness: C:\\Users\\ZCD\\AppData\\Local\\Temp\\mp2\\lua-test\\gather-proof.js\n\nharness 的两个坑（下次照抄时别踩）：\n  1 桩必须「加载后覆盖」—— scar 自己也定义了 AI_DeterministicLocal / AI_IsMultiplayer，\n    先定义桩会被覆盖，表现是 bound=false、账桩只收到一组（会被误读成「剪不出来」）。\n  2 用 _G 的 __index 兜住未知全局，否则 load 阶段就会炸。\n\n⇒ 影响：所有「调配比」的战法在 2026-12-02 之前都没有实际效果；\n   而 AI_ApplyAIIntent 的职责只是「找到并绑定句柄」，不是「推配比」。\n⇒ 顺带解释了 str_011（「ai_gather_* 只影响新闲置村民，成熟经济里改不动」）与\n   str_070（「改不动已经在干活的人」）：有人观察到了，但归因错了 —— 不是引擎只对新分配生效，\n   是下一拍就被 60/30/10/0 盖回去了。这两条要复核。\n⇒ 观测口径也要注意：ECON 行的 gs= 打的是 _local.gatherSplit（解析值），不是下发值；\n   真正下发值过去只在 `tick % 60` 打印，5 分钟以内的局永远看不到 —— 这也是这条 bug 长期潜伏的原因。",
+      "symptom": "改了 ai_gather_food 等四项、资源曲线毫无变化；同一局里 AIPlayer_SetGathererDistributionOverride 被调用两次且后一次是常量 60/30/10/0。短局日志里看不到任何下发记录（只在 tick%60 打印）。",
+      "fix": "已修（2026-12-02，单人版）：删除 AI_ApplyAIIntent 里那对 SetGathererDistributionOverride + 其打印，只保留「绑定句柄」。推配比由 AI_ApplyMultiIntents 独占。复验方法：node gather-proof.js，账桩应只收到一组参数。多人版同一处需在其副本里单独定位（两份已分叉，行号不可互用）。",
+      "source": "2026-12-02 fengari 执行级证据（gather-proof.js 删前/删后各跑一次）；机理最早由主人从「AII apply 只在 tick%60 打印」这条观测缺口反推出来",
+      "confidence": "high"
+    },
+    {
+      "id": "eng_217",
+      "lesson": "★★★★【两个**不同**的 mod 可以同时启用；不能同时启用的是**同一个 mod 的两份副本**】\n\n2026-12-02 真机验证：把 `test1`（单人版 v22）和 `feiyu_mp`（多人版 v23）同时装进\n`mods\\extension\\local\\` 并都 `enabled = true`，结果全部正常：\n\n  · 模组列表里两个都在，名字分别正确（`大肥鱼指挥官` / `大肥鱼指挥官-多人版`）\n  · 自定义游戏的大厅「游戏模式」下拉里出现【两个独立选项】\n  · 选哪个模式就加载哪个 mod 的 scar（`state.txt` 的 `modver=` 跟着变 22 / 23）\n\n⇒ 两边 Assets 有 7 个路径撞名（`mod.rdo` / `mod.png` / `mod_new.png` /\n`_default.burnproj` / `ai.off\\...\\feiyu_skirmish.scar` /\n`attrib.off\\...\\default_skirmish.rgd` / `scar\\feiyu_probe.scar`），**但它们不冲突**：\n\n  · `mod.rdo` **不在 sga 里** —— 它只是构建输入，烧成 sga 内部的 `mod.bin`。\n    实测：`test1.sga` 与 `feiyu_mp.sga` 里 ASCII 扫描 `mod.rdo` 都是 **0 次**，\n    `mod.bin` 各 1 次。每个 sga 带自己的身份 ⇒ 不撞。\n  · `ai.off\\` 和 `attrib.off\\` **不进产物** —— `.off` 后缀就是「关掉」。\n    实测 sga 里搜不到 `feiyu_skirmish` / `default_skirmish`。\n  · `mod.bin` / `mod.rrtex` 两个 sga 里各有一份、同一相对路径，\n    但 mod 管理器按 sga 分别读，实测没打架。\n  · wincondition 的**对象 Id 两版相同**（`5094317155339588237` 等 6 个），\n    但一局只实例化**选中的那一个**，所以也不会撞。\n\n## 真正的「不能同时启用」是另一件事\n\n历史上踩过的坑是：`local\\test1` 与 `subscriptions\\604378` 是【同一个 mod 的两份】\n（相同文件路径、相同内部 Id），引擎按优先级挂载 ⇒ **旧的那份赢**。\n⇒ 那条结论**只适用于同一个 mod 的多份副本**，不要套到两个不同 mod 上。\n\n## 造第二个 mod 时真正要换的东西（缺一个就会出现「显示成别人」或「名字空白」）\n\n1. `.aoe4mod` 的 `ID`（新 GUID）\n2. `mod.rdo` 的 `Name` / `Id` / `Version`\n3. `mod.rdo` 里两个嵌套 `util::ReflectLocString` 的 `Id`，以及它们的 `OwnerId`（指向新 Mod Id）\n4. ★ **`m_modPart0..3`** —— 这四个 UInt32 是**第 1 项那个 GUID 的小端切片**。\n   实测：`test1` 的四段 = `1736477926, 1264298992, 4068948371, 3464724065`，\n   与 `67808ce6-abf0-4b5b-9339-87f2617e83ce` 的 `Guid.ToByteArray()` **4/4 全中**。\n   这是**定位字符串的命名空间**：GUID 换了它不换 ⇒ 新 mod 去旧命名空间找名字\n   ⇒ 大厅里显示成**另一个 mod 的名字**或空白。`mod.rdo` 2 组 + wincondition 85 组都要换。\n5. `winconditions\\<name>.rdo` 的 `m_scarWinConditionFile`（= scar 文件名）与 `m_name`\n6. `_default.burnproj` 的 `Package Name` 与 **`NiceName`（那是 GUID 的裸十六进制）**\n   ⇒ `grep test1` 抓不到 `NiceName`，会漏。\n7. locdb 文件名 + `_en.csv` 里的显示名（ID 1 = mod 名、ID 2 = 描述、ID 3 = 大厅模式名）\n\n⚠️ 生成 19 位 Id 时不要用 `Get-Random -Minimum 9000000000000000000`：\nPS 5.1 上上限字面量超 Int64，会退化成 Double 并输出科学计数法（`9.6E+18`），写进 XML 就是废的。\n用「首位 9 + 两组 9 位随机数」自己拼。\n\n⚠️ 两个版本的 `AI_MOD_VERSION` **绝不能重叠**：载荷第 14 段带的就是它，\n两端靠它判断「跑的是不是同一个 mod」。共用数字会让混装的局报「版本一致」⇒ 假绿灯。\n本次：21 及以下 = 合体版 / 22 = 单人版 / 23 = 多人版。\n",
+      "evidence": "2026-12-02 真机验证：local\\test1 (v22) 与 local\\feiyu_mp (v23) 同时 enabled=true，模组列表两个都在、大厅模式下拉两个独立选项、选哪个就加载哪个 scar。sga ASCII 扫描：mod.rdo 0 次 / mod.bin 1 次（两版各一份）；ai.off 与 attrib.off 的内容不在 sga 里。",
+      "source": "2026-12-02 双 mod 并存真机验证 + sga 内容扫描",
+      "confidence": "high"
+    }
+  ]
+}

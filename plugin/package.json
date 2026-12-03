@@ -1,0 +1,37 @@
+{
+  "name": "@local/dsh-feiyu-commander",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "大肥鱼指挥官 —— 把《帝国时代 IV》的内置 AI 交给 DeepSeek 指挥：实时读战况、参谋团分席决策、只通过写意图文件合法驱动 AI。含设置面板。",
+  "meta": {
+    "title": "大肥鱼指挥官",
+    "description": "把《帝国时代 IV》的内置 AI 交给 DeepSeek 指挥。需要配合游戏内「大肥鱼」模组使用；多人跨机器合作时房主装 DSH + 本插件，其他人只需装模组。"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./client": "./client.js",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "client.js",
+    "cordis.patch.yml",
+    "locale/*.json",
+    "docs",
+    "icon.svg",
+    "README.md",
+    "LICENSE"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true
+    }
+  }
+}

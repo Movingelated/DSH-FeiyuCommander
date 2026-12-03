@@ -1,0 +1,28 @@
+﻿node_modules/
+*.log
+.DS_Store
+Thumbs.db
+# 运行期生成物：战报脚本、临时文件
+battle-*.generated.js
+*.bak
+_.*.mjs
+
+# 对局运行期数据。这些文件里有真实玩家名、文明、坐标、资源读数，
+# 一旦误提交就是把别人的对局数据公开出去 —— 一律不进仓库。
+# 模组写在游戏用户目录下，正常情况下不会落在这里；这几条是防手滑。
+state.txt
+feiyu-ack.txt
+feiyu-wake.txt
+feiyu-strategy.json
+feiyu-strategy.backup*.json
+strategy.txt
+strategy_p*.txt
+strategy-*.old
+match.json
+final-state.txt
+# 战报目录（自动归档，含完整对局过程）
+feiyu-reports/
+# 构建产物
+*.sga
+*.aoe4mod
+*.bak*

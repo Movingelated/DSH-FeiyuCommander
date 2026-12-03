@@ -1,0 +1,12 @@
+﻿# 大肥鱼指挥官-多人版
+logs/
+*.sga
+*.aoe4mod
+patches/_sandbox*.scar
+patches/_apply_tmp.scar
+node_modules/
+tools/node_modules/
+_cm.txt
+*.bak-*
+logs/relay.log
+.redact-local.json

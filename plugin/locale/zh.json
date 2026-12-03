@@ -1,0 +1,12 @@
+{
+  "meta": {
+    "title": "大肥鱼指挥官",
+    "description": "把《帝国时代 IV》的内置 AI 交给 DeepSeek 指挥：实时读取战况，派出作战/发展/督察参谋团与仲裁者，只通过写意图文件来合法地驱动 AI。需要配合游戏内「大肥鱼」模组使用。",
+    "detail": "docs/DETAIL.md"
+  },
+  "tools": {
+    "feiyu_status": "读取实时战况（含 AI 是否可在本机被指挥）",
+    "feiyu_mission": "开始一局受指挥的对局（支持多 AI 同时接管）",
+    "feiyu_curate": "汇总已完成对局的战报"
+  }
+}

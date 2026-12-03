@@ -1,0 +1,213 @@
+# 多人对局观察记录  2026-12-03
+# 3 真人 + 1 AI（p4 lancaster，由别人机器模拟，本机 canCommand=false）
+# 起始资源：高   迷雾：全揭示   胜利：征服
+# 上一局对照（同样 1 个 AI，但有指挥官）：p4 age4 vill94 mil34 敌全灭
+#
+# tick | p1 sultanate | p2 chinese | p3 vikings | p4 lancaster(AI)
+#   p1 enemy-human sultanate age=2 F830 W940 G800 S800 vill=14 mil=0 bld=21 hp=0 pop=15/70 dVill=1 dMil=0 dHp=0
+#   p2 enemy-human chinese age=2 F550 W1000 G600 S800 vill=9 mil=0 bld=16 hp=0 pop=10/10 dVill=0 dMil=0 dHp=0
+#   p3 enemy-human vikings age=2 F215 W1870 G225 S800 vill=14 mil=0 bld=6 hp=0 pop=15/35 dVill=1 dMil=0 dHp=0
+#   p4 ours lancaster age=2 F1290 W205 G615 S400 vill=15 mil=9 bld=13 hp=846 pop=25/30 dVill=2 dMil=6 dHp=606
+#
+# tick | age | vill | mil | bld | F | W | G | S | 事件
+37 | (基线，见上方四家原始行)
+#
+# 采样口径：mil 含国王单位（p4 的 mil=9 = 8×spearman + 1×abbey_king）；bld = 该家建筑计数
+# 本机全程无指挥权（canCommand=false / aip=NOT-LOCAL），未调 intent、未写 strategy_pN。
+#
+# tick | 玩家 | age | vill | mil | bld | F | W | G | S | 事件
+37 | p1 | 2 | 14 | 0 | 21 | 830 | 940 | 800 | 800 | 基线：四家均已 age2
+37 | p2 | 2 |  9 | 0 | 16 | 550 | 1000 | 600 | 800 | 基线：四家均已 age2
+37 | p3 | 2 | 14 | 0 |  6 | 215 | 1870 | 225 | 800 | 基线：四家均已 age2
+37 | p4 | 2 | 15 | 9 | 13 | 1290 | 205 | 615 | 400 | 基线；四家中唯一 mil>0（8 spear + king）
+#
+# 时点① 首个升 age2：四家在本机首次观测（tick 37）时已全部 age2 —— 首次升代未被观察到
+# 时点② 首个出兵（mil 0→≥1）：p4 在 tick ≤ 37 已 mil=9；p1/p2/p3 此刻均 mil=0
+#
+# tick | 玩家 | age | vill | mil | bld | F | W | G | S | 事件
+47 | p1 | 2 | 16 | 0 | 25 | 1170 | 410 | 800 | 800 | 附采样；vill 14→16，bld 21→25
+47 | p2 | 2 | 10 | 0 | 16 | 561 | 1000 | 600 | 800 | 附采样
+47 | p3 | 3 | 15 | 0 | 8 | 130 | 1580 | 17 | 800 | 附采样；age 2→3（达成于 tick 37–44 之间）；G 225→17
+47 | p4 | 2 | 15 | 14 | 14 | 280 | 18 | 315 | 400 | 附采样；mil 9→14，W 205→18
+67 | p1 | 2 | 22 | 0 | 31 | 650 | 30 | 240 | 800 | vill 16→22；bld 25→31；W 410→30；G 800→240
+67 | p2 | 2 | 11 | 0 | 17 | 1311 | 850 | 600 | 800 | F 561→1311；vill 10→11
+67 | p3 | 3 | 21 | 2 | 24 | 165 | 256 | 100 | 800 | mil 0→2（p1/p2/p3 中最早）；bld 8→24；pop 24/200
+67 | p4 | 2 | 26 | 26 | 17 | 75 | 162 | 530 | 100 | vill 15→26；mil 14→26；S 400→100；pop 53/70
+#
+# —— 四时点表（滚动）——
+# ① 首个升 age2：未观察到（tick 37 时四家已全部 age2）
+#    首个升 age3：p3，达成于 tick 37–44 之间
+# ② 首个出兵：p4，tick ≤ 37 已 mil=9（四家最早）
+#    p1/p2/p3 中最早：p3，tick 47→67 之间 mil 0→2
+# ③ 首次 bld 净减：未出现（tick 67 四家 bld 均仍增长）
+# ④ 首个 vill/bld 归零：未出现
+#
+# tick | 玩家 | age | vill | mil | bld | F | W | G | S | 事件
+73 | p1 | 2 | 23 | 0 | 31 | 850 | 130 | 260 | 800 | 附采样；vill 22→23
+73 | p2 | 2 | 11 | 0 | 16 | 311 | 650 | 600 | 800 | 附采样；F 1311→311，同期 vill/mil/bld 均未变；pop 11/10（超编）
+73 | p3 | 3 | 22 | 3 | 26 | 280 | 176 | 125 | 800 | 附采样；comp=unit_berserker_1_vik x3
+73 | p4 | 2 | 29 | 30 | 17 | 145 | 322 | 470 | 100 | 附采样；vill 26→29，mil 26→30
+97 | p1 | 3 | 29 | 2 | 33 | 780 | 80 | 140 | 800 | age 2→3（tick 67–97 之间）；mil 0→2；comp=archer_2_sul x1 + horseman_2_sul x1
+97 | p2 | 2 | 11 | 1 | 16 | 1211 | 730 | 600 | 800 | mil 0→1（tick 73–97 之间）；vill 仍 11；pop 12/10
+97 | p3 | 3 | 28 | 2 | 30 | 955 | 485 | 257 | 800 | mil 3→2（tick 73→97 少 1 个）；bld 26→30
+97 | p4 | 2 | 45 | 50 | 23 | 917 | 60 | 567 | 0 | vill 29→45；mil 30→50；bld 17→23；S 100→0；pop 95/110；仍为 age2
+#
+# 注：comp 行取自该玩家自己的 pN 块；state.txt 里第一个 comp= 不一定是 p4。
+#
+# —— 四时点表（滚动，更新至 tick 97）——
+# ① 首个升 age2：未观察到（tick 37 四家已全部 age2）
+#    首个升 age3：p3，tick 37–44 之间；第二 p1，tick 67–97 之间（p4 至 tick 97 仍 age2）
+# ② 首个出兵：p4，tick ≤ 37 已 mil=9（四家最早）
+#    p1/p2/p3 顺序：p3 最早（tick 47–67，mil 0→2）；p1、p2 均在 tick 73–97 之间（0→2 / 0→1）
+# ③ 首次 bld 净减：未出现（tick 97 四家 bld 仍增长）
+# ④ 首个 vill/bld 归零：未出现
+#
+# tick | 玩家 | age | vill | mil | bld | F | W | G | S | 事件
+128 | p1 | 3 | 35 | 3 | 58 | 400 | 318 | 690 | 800 | vill 29→35；mil 2→3；bld 33→58；hp 205→3270
+128 | p2 | 2 | 14 | 1 | 25 | 939 | 205 | 600 | 500 | vill 11→14；bld 16→25；S 800→500
+128 | p3 | 3 | 34 | 16 | 32 | 94 | 557 | 452 | 800 | mil 2→16；vill 28→34；bld 30→32；hp 180→1980
+128 | p4 | 3 | 64 | 59 | 37 | 75 | 555 | 482 | 7 | age 2→3（tick 97–127 之间）；vill 45→64；mil 50→59；bld 23→37；S 100→7；pop 134/150
+#     p4 comp@127 = king_lan:4 + spearman_3:34 + hobelar_2:10 + earlsguard_3:5 + yeoman_2:4 + crossbowman_3:1 + knight_3:1
+#     p1 hp 3270 / mil 3 ⇒ 单兵 hp 逾千（与 sultanate 重型单位量级相符，未逐单位核）
+#     p4 comp 里 king 计数 4，而 king= 行写 count=1（两个字段不一致，记录在案）
+#
+# 【数据质量注记】tick 128 的 alerts=no_army，但同一拍 p4 mil=59。两者矛盾 ⇒ 本局 no_army
+#   告警不能当"没兵"用（疑似依据 ourArmy，而 ourArmy 全程为 0/distHome=-1）。后续采样不据此判断。
+#
+# —— 四时点表（滚动，更新至 tick 128）——
+# ① 首个升 age2：未观察到（tick 37 四家已全部 age2）
+#    升 age3 顺序：p3（tick 37–44）→ p1（67–97）→ p4（97–127）；p2 至 128 仍 age2
+# ② 首个出兵：p4，tick ≤ 37 已 mil=9（四家最早）
+#    p1/p2/p3 顺序：p3 最早（47–67）；p1、p2 均在 73–97 之间
+# ③ 首次 bld 净减：未出现（tick 128 四家 bld 全部仍在增长）
+# ④ 首个 vill/bld 归零：未出现
+#
+# tick | 玩家 | age | vill | mil | bld | F | W | G | S | 事件
+158 | p1 | 3 | 32 | 0 | 56 | 15 | 23 | 1175 | 800 | mil 3→0 且 hp 3270→0（alerts 含 combat_loss_p1）；vill 35→32；bld 58→56；F 400→15，W 318→23；G 690→1175
+158 | p2 | 2 | 22 | 1 | 28 | 1249 | 165 | 704 | 500 | vill 14→22；bld 25→28；F 939→1249；仍 age2
+158 | p3 | 3 | 37 | 49 | 43 | 959 | 791 | 1413 | 800 | mil 16→49；bld 32→43；G 452→1413；F 94→959；vill 34→37（alerts 含 villager_loss_p3，净额仍增）
+158 | p4 | 3 | 74 | 55 | 52 | 316 | 709 | 567 | 237 | vill 64→74；mil 59→55（-4）；hp 7756→7600；bld 37→52；S 7→237；pop 176/200
+#     alerts@158 = no_army, combat_loss_p1, villager_loss_p3
+#     p4 comp@157 = king_lan:4 + spearman_3:29 + earlsguard_3:11 + hobelar_3:5 + yeoman_3:4 + crossbowman_3:1 + knight_3:1（hobelar/yeoman 由 _2 变 _3）
+#
+# 【数据质量注记·2】p1 的 bld 序列为 21→25→31→33→58→56：单区间 +25 再 -2，跳幅与另三家不符。
+#   ③ 这一条按"计数净减"如实记录，但证据强度低于其他玩家；不据此断言 p1 挨打的程度。
+#
+# —— 四时点表（滚动，更新至 tick 158）——
+# ① 首个升 age2：未观察到（tick 37 四家已全部 age2）
+#    升 age3 顺序：p3（37–44）→ p1（67–97）→ p4（97–127）；p2 至 158 仍 age2
+# ② 首个出兵：p4，tick ≤ 37 已 mil=9（四家最早）
+#    p1/p2/p3 顺序：p3 最早（47–67）；p1、p2 均在 73–97 之间
+# ③ 首次 bld 净减：p1，tick 128→158（58→56）—— 附上述数据质量保留
+# ④ 首个 vill/bld 归零：未出现
+#    补充：p1 于 tick 128→158 首次出现 vill 净减（35→32）；p1 军力归零但 vill=32/bld=56，仍存活
+#
+# tick | 玩家 | age | vill | mil | bld | F | W | G | S | 事件
+188 | p1 | 3 | 32 | 0 | 54 | 115 | 23 | 1175 | 800 | bld 56→54（连续第二拍净减）；vill/mil/hp 均与上拍相同（32/0/0）；G 仍 1175
+188 | p2 | 2 | 29 | 1 | 37 | 1659 | 150 | 824 | 500 | vill 22→29；bld 28→37；F 1249→1659；仍 age2
+188 | p3 | 3 | 44 | 45 | 54 | 409 | 978 | 1288 | 800 | vill 37→44；mil 49→45；hp 6290→5715（alerts 含 combat_loss_p3）；bld 43→54
+188 | p4 | 4 | 81 | 53 | 59 | 2591 | 2850 | 1113 | 252 | age 3→4（tick 158–187 之间）；vill 74→81；mil 55→53；hp 7600→7404（alerts 含 combat_loss_p4）；bld 52→59；F/W/G 大涨
+#     p4 comp@187 = king_lan:4 + spearman_3:20 + earlsguard_3:14 + yeoman_3:11 + hobelar_3:1 + crossbowman_3:1
+#                   + siege_springald_3_lan:1 + siege_trebuchet_4_cw_lan:1（新增两种攻城器）
+#     alerts@188 = no_army, combat_loss_p4, combat_loss_p3
+#     p1 连续两拍 bld 净减（58→56→54），同期 vill 不动、mil 仍为 0
+#
+# —— 四时点表（滚动，更新至 tick 188）——
+# ① age2：未观察到（tick 37 四家已全部 age2）
+#    age3 顺序：p3（37–44）→ p1（67–97）→ p4（97–127）；p2 至 188 仍 age2
+#    age4：p4 为唯一 age4，达成于 tick 158–187 之间
+# ② 首个出兵：p4（≤37）→ p3（47–67）→ p1、p2（73–97）
+# ③ 首次 bld 净减：p1，128→158（58→56），并在下一区间继续降至 54
+# ④ 首个 vill/bld 归零：未出现（p1 军力为 0，但 vill=32 / bld=54，仍在场）
+#
+# —— 指挥权限监测（每轮核对；判据 = 日志出现本局 "AII: bound to slot 4"）——
+# @tick 188：state.txt aip=NOT-LOCAL / intent=pending；日志最后一条 AII 为
+#   "AII: allied AI(s) 4 exist but none is local to this machine"（22:23:59）；
+#   另于 22:23:29 出现变体 "AII: no allied AI slot found"；
+#   全文件唯一 "AII: bound to slot" 仍是 21:40:03 的 slot 2（属上一局）⇒ 本局未绑定，本机不可指挥。
+# @tick 218：aip=NOT-LOCAL 照旧；日志 'AII: (bound|no allied)' 最后两条为 22:18:29 与 22:23:29 的
+#   "no allied AI slot found"，没有任何本局 bound 记录。
+#
+# tick | 玩家 | age | vill | mil | bld | F | W | G | S | 事件
+218 | p1 | 3 | 30 | 0 | 46 | 115 | -2 | 1175 | 800 | vill 32→30；bld 54→46（连续第三拍净减）；W 23→-2（负值）；pop 31/30（超编）
+218 | p2 | 2 | 38 | 2 | 38 | 3324 | 845 | 794 | 500 | vill 29→38；mil 1→2；bld 37→38；F 1659→3324；仍 age2
+218 | p3 | 4 | 49 | 8 | 54 | 332 | 1692 | 2027 | 800 | age 3→4；mil 45→8；hp 5715→1105；vill 44→49；bld 43→54；G 1288→2027；pop 56/210
+218 | p4 | 4 | 94 | 36 | 71 | 5243 | 5798 | 13068 | 483 | vill 81→94；mil 53→36；hp 7404→5268；bld 59→71；F/W/G 全线大涨（G 1113→13068）；pop 195/200；king= 由 count=1 变 GONE
+#     p4 comp@217 = crossbowman_3:1 + earlsguard_4:9 + siege_springald_3:3 + siege_trebuchet_4_cw:3
+#                   + spearman_4:5 + yeoman_4:15（合计 36，与 mil=36 相符；comp 中已无 unit_abbey_king_2_lan）
+#     alerts@218 = no_army, villager_loss_p1, combat_loss_p3, combat_loss_p4
+#
+# 【待核异常·p4 king】tick 218 起 state.txt 的 king= 行变为
+#   "GONE (no unit whose blueprint contains 'king')"，且 comp 里 unit_abbey_king_2_lan 不再出现。
+#   但同一拍 p4 有 vill=94 / mil=36 / bld=71 / 三项资源高位，matchOver 仍为 unknown。
+#   ⇒ 该行是否等同"regicide 被淘汰"未确定（早前 comp 曾写 king:4 而 king= 写 count=1，两字段本就不一致）。
+#   按 ④ 纪律：先记为"待核"，等连续采样确认，不据此下结论。
+#
+# —— 四时点表（滚动，更新至 tick 218）——
+# ① age2：未观察到；age3 顺序 p3→p1→p4，p2 至 218 仍 age2
+#    age4：p4（158–187）、p3（188–218）；p1 仍 age3，p2 仍 age2
+# ② 首个出兵：p4（≤37）→ p3（47–67）→ p1、p2（73–97）
+# ③ 首次 bld 净减：p1（128→158 起，至 218 已 58→56→54→46）
+# ④ 首个 vill/bld 归零：仍未出现（p1 最接近被削：vill 30 / bld 46 / mil 0 / W 为负）
+#    ※ 但 p4 的 king 行首次变 GONE，是否为出局信号待核（见上）
+#
+# tick | 玩家 | age | vill | mil | bld | F | W | G | S | 事件
+248 | p1 | 3 | 0 | 0 | 50 | 50 | -2 | 95 | 575 | vill 30→0（本局首次 vill 归零）；mil/hp 仍 0；bld 54→50；pop 3/20；S 800→575
+248 | p2 | 2 | 30 | 2 | 40 | 5070 | 925 | 1154 | 500 | vill 38→30（-8）；F 3324→5070；mil 2 不变；bld 38→40；仍 age2
+248 | p3 | 4 | 32 | 1 | 54 | 232 | 2802 | 3644 | 800 | vill 49→32（-17）；mil 8→1；hp 1105→105；bld 54 不变；W/G 上涨
+248 | p4 | 4 | 94 | 36 | 76 | 10211 | 12210 | 22964 | 4561 | vill/mil 与上拍同（94/36）；hp 5268→5283；bld 71→76；F/W/G/S 全涨；pop 200/200
+#     king= 行@248：四家各一行，全部为 "GONE (no unit whose blueprint contains 'king')"
+#     alerts@248 = no_army
+#     ※ 四家同时 GONE ⇒ 该行不是某一家的事件，而是"本局根本不产出国王信息"。
+#       与 lead 的核验一致：king= 行只在 regicide 时才刷，本局很可能未开弑君。tick 218 的"待核"就此销案。
+#
+# 【时点④ 触发】tick 218→248 之间 p1 的 vill 由 30 降到 0，mil 亦为 0。
+#   同拍 p1 仍有 bld=50、pop=3/20，且 matchOver 仍为 unknown ⇒ "功能上已无法行动"与"被判出局"是两件事，分别记录。
+#
+# —— 四时点表（滚动，更新至 tick 248）——
+# ① age2：未观察到；age3 顺序 p3→p1→p4，p2 至 248 仍 age2
+#    age4：p4（158–187）、p3（188–218）；p1 停在 age3，p2 仍 age2
+# ② 首个出兵：p4（≤37）→ p3（47–67）→ p1、p2（73–97）
+# ③ 首次 bld 净减：p1（128→158 起；218→248 仍在减 54→50）
+# ④ 首个 vill/bld 归零：**p1，vill 归零于 tick 218–248 之间**（bld 尚有 50，未归零，matchOver 未变）
+#
+# tick | 玩家 | age | vill | mil | bld | F | W | G | S | 事件
+278 | p1 | 3 | 0 | 0 | 50 | 50 | -2 | 95 | 575 | 与上拍相同（vill 0 / mil 0 / bld 50 / 四项资源均未变）；pop 3→5
+278 | p2 | 2 | 29 | 2 | 38 | 5416 | 1585 | 1154 | 500 | vill 30→29；bld 40→38（p2 首次 bld 净减）；F 5070→5416；仍 age2
+278 | p3 | 4 | 28 | 0 | 73 | 1452 | 3378 | 5069 | 800 | mil 1→0 且 hp 105→0（军队归零）；vill 32→28；bld 54→73（+19）；F 232→1452，W/G 再涨
+278 | p4 | 4 | 94 | 36 | 79 | 15547 | 19050 | 28536 | 8918 | vill/mil 与上拍完全相同（94/36）；hp 5283→5502；bld 76→79；F/W/G/S 全线再涨；pop 200/200
+#     p4 comp@277 = crossbowman_4_eng:1 + earlsguard_4:9 + siege_springald_3:3 + siege_trebuchet_4_cw:3
+#                   + spearman_4:5 + yeoman_4:15（弓兵蓝图由 crossbowman_3_lan 变为 crossbowman_4_eng，原样记录）
+#     alerts@278 = no_army
+#
+# —— 四时点表（滚动，更新至 tick 278）——
+# ① age2：未观察到；age3 顺序 p3→p1→p4；age4：p4（158–187）、p3（188–218）；p2 至 278 仍 age2
+# ② 首个出兵：p4（≤37）→ p3（47–67）→ p1、p2（73–97）
+# ③ 首次 bld 净减：p1（128–158 起，至 278 仍为 50）；p2 于 248→278 也出现净减（40→38）
+# ④ 首个 vill/bld 归零：p1（vill 归零于 218–248 之间，至今仍 0）
+#    补充：p3 于 248→278 之间 mil 归零（1→0、hp→0），但 vill=28 / bld=73，matchOver 未变
+#
+# tick | 玩家 | age | vill | mil | bld | F | W | G | S | 事件
+308 | p1 | 3 | 0 | 0 | 50 | 50 | -2 | 95 | 575 | 与上拍完全相同（vill 0 / mil 0 / bld 50 / pop 5/20 / 四项资源）
+308 | p2 | 2 | 0 | 0 | 45 | 4816 | 1465 | 1194 | 500 | vill 29→0，mil 2→0，pop 0/60（本局首次 pop 归零）；bld 38→45 仍在涨；alerts 含 villager_loss_p2
+308 | p3 | 4 | 5 | 0 | 75 | 1452 | 2452 | 5777 | 250 | vill 28→5；mil 0 不变；bld 73→75；W 3378→2452，S 800→250；alerts 含 villager_loss_p3
+308 | p4 | 4 | 94 | 36 | 81 | 20840 | 26537 | 32737 | 15902 | vill/mil 连续第三拍完全相同（94/36）；bld 79→81；F/W/G/S 再涨；pop 200/200
+#     p4 comp@307 与 277 逐项相同（crossbowman_4_eng:1 / earlsguard_4:9 / siege_springald_3:3 / siege_trebuchet_4_cw:3 / spearman_4:5 / yeoman_4:15）
+#     alerts@308 = no_army, villager_loss_p2, villager_loss_p3
+#
+# 【数据注记·3】p4 的 pop 报 200/200（顶满），而 vill 94 + mil 36 = 130，差 70 不在我跟踪的这两个计数里。
+#   本文件只解析 pN 行上的 vill/mil 两个计数，comp 只列了军用蓝图，未做全量单位核算 ⇒ 70 的去向未查，不做推断。
+#
+# 【出局判据·分别记录】
+#   功能层面（无村民且无军队 ⇒ 无法再生产任何东西）：
+#     p1：vill=0 起于 tick 218–248；至 308 仍 0（mil 亦 0）
+#     p2：vill=0、mil=0、pop=0 于 tick 278→308 之间，bld 仍有 45（建筑在、人没了）
+#     p3：vill 仅剩 5（28→5），mil=0
+#   判定层面：matchOver 仍为 unknown ⇒ 我**不**自行盖章出局，等引擎口径变化或 lead 通知。
+#
+# —— 四时点表（滚动，更新至 tick 308）——
+# ① age2：未观察到；age3 顺序 p3→p1→p4；age4：p4（158–187）、p3（188–218）；p2 至 308 仍 age2
+# ② 首个出兵：p4（≤37）→ p3（47–67）→ p1、p2（73–97）
+# ③ 首次 bld 净减：p1（128–158 起）；p2（248→278，40→38）
+# ④ 首个 vill/bld 归零：p1（vill 0，218–248）；p2（vill 0 且 pop 0，278–308）
+

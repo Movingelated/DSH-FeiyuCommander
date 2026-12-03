@@ -5180,9 +5180,16 @@ const MP_CAPS = { build: false, ability: false, target: false }
             '   判据：feiyu_status 的 canCommand 必须为 true。\n' +
             '   它会为这些槽位写意图文件，并把其它槽位置为禁用。\n' +
             '\n【背景】这是《帝国时代 IV》的 AI 指挥系统。\n' +
-            '判据只有一个：feiyu_status 的 canCommand。\n' +
+            // ★ 2026-12-03 实测：这份唤醒文件是 tick=4 写的快照，上面那行 aip= 可能已经过时。
+            // AI 句柄要到 tick 6 左右才绑上。实测那一局：唤醒文件写着
+            // aip=NOT-LOCAL，而 tick=6 的 state.txt 已经是 aip=ok。
+            // 所以不能拿它当判据 —— 否则会拒绝一个其实能指挥的局面。
+            '判据只有一个：**调 feiyu_status 看 canCommand**。\n' +
+            '⚠️ 不要直接信上面那行 aip= —— 它是 tick=4 的快照，\n' +
+            '   而 AI 句柄要到 tick 6 左右才绑上。实测过：唤醒文件写 NOT-LOCAL，\n' +
+            '   两秒后的 state.txt 已经是 ok。\n' +
             '  canCommand=true  → 照常指挥\n' +
-            '  canCommand=false → 别写任何文件，直接说明原因\n' +
+            '  canCommand=false → **先再读一次 state.txt 确认**；确实不行再说明原因\n' +
             '   （n/a = 大厅没设接管；NOT-LOCAL = 这个 AI 在别的机器上，\n' +
             '    而跨机指挥的通道已经证实不通——不要尝试广播）\n' +
             '⚠️ 以前这里写过「aiHostedLocally=false 也能靠广播指挥」——\n' +

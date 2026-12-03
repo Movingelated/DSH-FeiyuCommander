@@ -1041,11 +1041,13 @@ export function parseState(text, opts = {}) {
           '但 GE_BroadcastMessage 事件从不对模组派发（六事件对照实测，只有它恒为 0）。' +
           '所以从这个会话指挥不到它 —— 只能在【托管它的那台机器】上跑 DSH，' +
           '或者改大厅配置让这个 AI 落到本机。\n' +
-          '【已测的托管规则（2026-12-03，三局真机对照）】\n' +
-          '  · 只有一个 AI + 本机是房主（role=authority） ⇒ aip=ok，能指挥\n' +
-          '  · 只有一个 AI + 本机是客户端（role=client）  ⇒ aip=NOT-LOCAL，碰不到\n' +
-          '  · 多个 AI：被分散，只有模组锚点那个是本机的\n' +
-          '  ⇒ 想被指挥：【本机当房主 + 大厅只放一个 AI】。'
+          '【已测的托管事实（2026-12-03，三局真机对照）】\n' +
+          '  · 引擎把每个 AI 分给某一台机器模拟；只有那台机器能拿到句柄。\n' +
+          '  · ⚠️ 不是「谁建房」决定的 —— 实测有一局是主人建的对局，AI 仍然分给了别人。\n' +
+          '  · role=authority/client 是广播权威（挑编号最小的人类），与托管无关。\n' +
+          '  · 日志判据：`[AI] AII: bound to slot N` = 本机拿到了；\n' +
+          '              `allied AI(s) N exist but none is local to this machine` = 本机没拿到。\n' +
+          '  ⇒ 目前没有可靠办法指定托管机器；换局重开是唯一的实用手段。'
         )
       }
       return '本机无法指挥这个 AI（详见 aip= 与 sync= 两行）。'

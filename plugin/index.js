@@ -3273,7 +3273,11 @@ export function apply(ctx, config) {
           // PushScoreMultiplier are local-only), do NOT reintroduce a version check.
           // Make the mod itself report the capability, e.g. a `caps=` line in
           // state.txt, and read that. A number cannot carry this.
-          const MP_CAPS = { build: false, ability: false, target: false }
+          // ★ 2026-12-03: 上一次【成功读到】的模式。用于半截 state.txt 时的退路。
+//   'multiplayer' | 'single' | null（从未读到过）
+const LAST_KNOWN_MODE = { value: null }
+
+const MP_CAPS = { build: false, ability: false, target: false }
 
           const hasBuild =
             args.build !== undefined && args.build !== null &&
@@ -3300,6 +3304,14 @@ export function apply(ctx, config) {
             let isMultiplayer = false
             let mpWhy = ''
             let mpIncomplete = false
+            // ★ 2026-12-03: 半截 state.txt 时的退路。
+            //
+            // 上一版直接「拒写」，那会误伤单人局：state.txt 每拍整篇重写，
+            // 撞上重写是常态 —— 单人玩家会随机拿到 ok:false。
+            // 而单人局没有任何分叉风险，拒写是白白浪费一轮。
+            //
+            // 所以：读不全时用【上一次成功读到的模式】。真正的危险情形（多人局）
+            // 仍然被挡住，而单人局不会被误伤。
             let modver = null
             let stText = null
             try {
@@ -3331,9 +3343,11 @@ export function apply(ctx, config) {
                 if (syncVal.startsWith('multiplayer')) {
                   mpKnown = true
                   isMultiplayer = true
+                  LAST_KNOWN_MODE.value = 'multiplayer'
                 } else if (syncVal.startsWith('single')) {
                   mpKnown = true
                   isMultiplayer = false
+                  LAST_KNOWN_MODE.value = 'single'
                 } else if (syncVal === '') {
                   mpWhy = 'state.txt 里没有 sync= 行（模组正在整篇重写它，或者模组版本太旧）'
                 } else {
@@ -3396,7 +3410,7 @@ export function apply(ctx, config) {
               // target 的版本）」，与现状脱节 —— MP_CAPS 全 false，多人局一律拒收，
               // 不存在「版本够老就能用」这回事。
               // 走到这里说明 mpKnown && isMultiplayer 且三个动词都没触发 —— 即只传了 pose/gather。
-            } else if (mpIncomplete) {
+            } else if (mpIncomplete && LAST_KNOWN_MODE.value === 'multiplayer') {
               // ★ 2026-12-03: 读到半截 state.txt —— 这是【最危险】的一支，不是「没开对局」。
               //
               // state.txt 每拍整篇重写、没有原子替换。撞上重写的读法会缺 sync= 行，
@@ -3417,7 +3431,14 @@ export function apply(ctx, config) {
                 wrote: [],
               }
             } else if (!mpKnown) {
-              // 确实读不到 state.txt（文件不存在 / 解析失败）：没开对局时写意图是正常操作。
+              // 走到这里的三种情况，全部放行：
+              //   (a) state.txt 根本读不到（没开对局 —— 写意图文件是正常操作）
+              //   (b) 半截文件，但【上一次成功读到的是单人局】⇒ 没有分叉风险
+              //   (c) 半截文件，且从未读到过模式 ⇒ 不能因为一次读不全就把单人玩家挡在外面
+              //
+              // ★ 2026-12-03: 上一版 (b)(c) 也拒写，那会误伤单人局。
+              // state.txt 每拍整篇重写、没有原子替换，撞上重写是常态 ——
+              // 单人玩家会随机拿到 ok:false，而单人局根本没有分叉风险。
               warnings.push(
                 `读不到可用的 state.txt（${mpWhy}）—— 这一步放行：没开对局时写意图文件是正常的。` +
                   `⚠️ 但如果你【正在一局多人对战里】，build / abilities / target 在多人局一律被拒` +

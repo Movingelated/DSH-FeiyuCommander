@@ -835,6 +835,32 @@ import("winconditions/religious.scar")
 
 ---
 
+
+### 写「超时保护」之前先问：它触发得起来吗
+
+**2026-12-03 实测（在 M6 的回归用例里挖出来的）：**
+
+`
+await 已 resolve 的 Promise  ⇒ 纯微任务循环
+微任务队列永远不空           ⇒ 宏任务（setTimeout）永远轮不到
+⇒ 任何基于 setTimeout 的超时看门狗，在这种循环里都是死的
+`
+
+**⇒ 后果：「回归器跑完了、说 PASS」可能意味着「它根本没检查过」—— 有 bug 时它会挂死，
+而不是打印 FAIL。**
+
+**⇒ 让 stub 每轮 wait new Promise(r => setImmediate(r)) 让出一个宏任务，看门狗才真的有牙。**
+
+**⇒ 验证办法只有一个：把修复点在内存里复原成旧行为（mutation），要求它必须从 PASS 变成 TIMEOUT。
+「跑完了没报错」不是证据。**
+
+**⇒ 判断卡死的两种形态（这是「该改循环还是该查 agent 层」的唯一依据）：**
+
+`
+整局不推进，seatCalls 也不再增长  ⇒ agent 层真卡死（await 停在永不 settle 的 Promise）
+进程活着，seatCalls 疯涨         ⇒ 循环上界写错（而且此时连定时器都进不去）
+`
+
 ## 十、成本参考
 
 | 场景 | 实测 |

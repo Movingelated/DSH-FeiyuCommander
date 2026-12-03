@@ -5,7 +5,7 @@
                   "audience":  "主会话（教官）专用。参谋不要读这个。",
                   "note":  "引擎机制、API 签名、坑位。每一局结束后若有新的引擎级发现就追加。",
                   "split_from":  "experience.json（原合并库，2026-11-28 拆分）",
-                  "count":  217
+                  "count":  218
               },
     "engine_lessons":  [
                            {
@@ -1521,6 +1521,13 @@
                                "evidence":  "2026-12-02 真机验证：local\\test1 (v22) 与 local\\feiyu_mp (v23) 同时 enabled=true，模组列表两个都在、大厅模式下拉两个独立选项、选哪个就加载哪个 scar。sga ASCII 扫描：mod.rdo 0 次 / mod.bin 1 次（两版各一份）；ai.off 与 attrib.off 的内容不在 sga 里。",
                                "source":  "2026-12-02 双 mod 并存真机验证 + sga 内容扫描",
                                "confidence":  "high"
+                           },
+                           {
+                               "id":  "eng_218",
+                               "lesson":  "★★★★【StateModel 的 key 找到了：default_\u003c类别\u003e_utility + 69 个 ai_phase_encounter_*】① 建造倍数表的原始出处确认：tools\\out\\utility_table.tsv 里 17 行 default_*_utility，值与插件的 BUILD_CATEGORIES **逐个对上**（production 1000 / squad 600 / landmark 800 / upgrade 500 / siege_weapon 780 / player_upgrade 1200 / expansion_base 80 / resource_* 1000 / ability 995 / popcap 500 / defensive 600 / depletable+infinite 500；entity/weapon/securing_structure 都是 -1 = 哨兵）⇒ 我们那张表是对的，不用再猜。② StateModel 的 key 形式由此确认：default_production_structure_utility 这类。判据：AIPlayer_GetStateModelFloat(aip, \"default_production_structure_utility\") 应返回 1000，返回数字就说明「读 AI 内部」这扇门开了。③ 更值钱的是 sm_tuning_keys.txt 里 69 个 ai_phase_encounter_* / ai_difficulty_* 键：combat_leash（交战脱离距离）/ combat_fitness_threshold（多强才敢打）/ fallback_squads_remaining_percent（剩多少兵才撤）/ formup_timeout（集结超时）/ monk_desired_ratio（僧侣比例）/ engagement_type（就是 targetFilterFlags 那个枚举）/ villager_max_pop_percentage（村民占人口上限）。如果 SetStateModelFloat 可用，这是一把比 pose+build 细得多的刀 —— 能直接调交战准则而不是只调「打法倾向」。⚠️ 全是【未验】：key 名来自 rgd 反编译，能不能通过 Get/SetStateModel* 读到还没试过。",
+                               "evidence":  "tools\\out\\utility_table.tsv（17 行 default_*_utility，值与 BUILD_CATEGORIES 逐项吻合）+ tools\\out\\sm_tuning_keys.txt（69 行，格式「rgd 路径\u003cTAB\u003e键名」）+ 官方 .api 的 AIPlayer_Get/SetStateModel* 共 80+ 个函数",
+                               "source":  "2026-12-03 从 rgd 反编译产物整理",
+                               "confidence":  "medium"
                            }
                        ]
 }

@@ -1702,7 +1702,7 @@ AI_UNIT_HP = {
 -- Lineage: 21 and below = the merged build (one mod, two sets of semantics).
 --          22 = single-player fork  /  23 = multiplayer fork (this one).
 -- Check the other build before publishing.
-AI_MOD_VERSION = "40"
+AI_MOD_VERSION = "41"
 
 function AI_UnitHP(bpName)
 	if bpName == nil or AI_UNIT_HP == nil then return 0 end
@@ -4762,6 +4762,25 @@ AGE_ABILITY = {
 	[3] = "age_up_imperial",
 }
 
+-- ⚠️⚠️ DEAD: NEVER CALLED FROM ANY LIVE PATH.
+--
+-- 2026-12-03: a user unpacked the .sga, read this function, and wrote a full bug
+-- report about the behaviour it describes -- "only ever uses one barracks", "only
+-- produces spearmen", "queue stops at 2". NONE of that happens, because this
+-- function has never executed: its only call sites sit behind the always-true gate
+-- at the "DEAD GATE" banner near the end of this file
+-- (`if AI_IsMultiplayer() or _local.legacyDrive ~= true then ... return end`,
+--  and _local.legacyDrive is assigned nowhere).
+--
+-- The gate was marked there; the DEFINITIONS were not. That asymmetry is what
+-- misled the reader: you land on `AI_TrainArmy` and see ordinary-looking game code
+-- with no hint that nothing reaches it. So the markers now live here too.
+--
+-- ⇒ Troop production, barracks construction, landmark placement and age advancing
+--   are done by the GAME's built-in AI, not by this mod. Do not infer mod behaviour
+--   from anything under this banner.
+
+-- DEADMARK_AI_TryAgeUp-- 
 function AI_TryAgeUp(pid)
 	local ok, err = pcall(function()
 		local age = 1
@@ -4810,6 +4829,25 @@ function AI_TryAgeUp(pid)
 	if not ok then print("[AI] AGEUP error: " .. tostring(err)) end
 end
 
+-- ⚠️⚠️ DEAD: NEVER CALLED FROM ANY LIVE PATH.
+--
+-- 2026-12-03: a user unpacked the .sga, read this function, and wrote a full bug
+-- report about the behaviour it describes -- "only ever uses one barracks", "only
+-- produces spearmen", "queue stops at 2". NONE of that happens, because this
+-- function has never executed: its only call sites sit behind the always-true gate
+-- at the "DEAD GATE" banner near the end of this file
+-- (`if AI_IsMultiplayer() or _local.legacyDrive ~= true then ... return end`,
+--  and _local.legacyDrive is assigned nowhere).
+--
+-- The gate was marked there; the DEFINITIONS were not. That asymmetry is what
+-- misled the reader: you land on `AI_TrainArmy` and see ordinary-looking game code
+-- with no hint that nothing reaches it. So the markers now live here too.
+--
+-- ⇒ Troop production, barracks construction, landmark placement and age advancing
+--   are done by the GAME's built-in AI, not by this mod. Do not infer mod behaviour
+--   from anything under this banner.
+
+-- DEADMARK_AI_AdvanceAge-- 
 function AI_AdvanceAge(pid, age)
 	local ok, err = pcall(function()
 		local list = AGE_LANDMARK[age]
@@ -4860,6 +4898,25 @@ function AI_AdvanceAge(pid, age)
 	if not ok then print("[AI] AGE error: " .. tostring(err)) end
 end
 
+-- ⚠️⚠️ DEAD: NEVER CALLED FROM ANY LIVE PATH.
+--
+-- 2026-12-03: a user unpacked the .sga, read this function, and wrote a full bug
+-- report about the behaviour it describes -- "only ever uses one barracks", "only
+-- produces spearmen", "queue stops at 2". NONE of that happens, because this
+-- function has never executed: its only call sites sit behind the always-true gate
+-- at the "DEAD GATE" banner near the end of this file
+-- (`if AI_IsMultiplayer() or _local.legacyDrive ~= true then ... return end`,
+--  and _local.legacyDrive is assigned nowhere).
+--
+-- The gate was marked there; the DEFINITIONS were not. That asymmetry is what
+-- misled the reader: you land on `AI_TrainArmy` and see ordinary-looking game code
+-- with no hint that nothing reaches it. So the markers now live here too.
+--
+-- ⇒ Troop production, barracks construction, landmark placement and age advancing
+--   are done by the GAME's built-in AI, not by this mod. Do not infer mod behaviour
+--   from anything under this banner.
+
+-- DEADMARK_AI_FindOwnBuilding-- 
 function AI_FindOwnBuilding(bpName, radius)
 	local lp = AI_DeterministicLocal()
 	if lp == nil or _local.tc == nil then return nil end
@@ -4900,6 +4957,25 @@ function AI_UnitBlueprint(code, kind)
 	return nil, nil
 end
 
+-- ⚠️⚠️ DEAD: NEVER CALLED FROM ANY LIVE PATH.
+--
+-- 2026-12-03: a user unpacked the .sga, read this function, and wrote a full bug
+-- report about the behaviour it describes -- "only ever uses one barracks", "only
+-- produces spearmen", "queue stops at 2". NONE of that happens, because this
+-- function has never executed: its only call sites sit behind the always-true gate
+-- at the "DEAD GATE" banner near the end of this file
+-- (`if AI_IsMultiplayer() or _local.legacyDrive ~= true then ... return end`,
+--  and _local.legacyDrive is assigned nowhere).
+--
+-- The gate was marked there; the DEFINITIONS were not. That asymmetry is what
+-- misled the reader: you land on `AI_TrainArmy` and see ordinary-looking game code
+-- with no hint that nothing reaches it. So the markers now live here too.
+--
+-- ⇒ Troop production, barracks construction, landmark placement and age advancing
+--   are done by the GAME's built-in AI, not by this mod. Do not infer mod behaviour
+--   from anything under this banner.
+
+-- DEADMARK_AI_BuildBarracks-- 
 function AI_BuildBarracks(pid)
 	local ok, err = pcall(function()
 		local code = AI_CivCode(Player_GetRaceName(pid))
@@ -4945,6 +5021,25 @@ function AI_BuildBarracks(pid)
 	if not ok then print("[AI] ARMY error: " .. tostring(err)) end
 end
 
+-- ⚠️⚠️ DEAD: NEVER CALLED FROM ANY LIVE PATH.
+--
+-- 2026-12-03: a user unpacked the .sga, read this function, and wrote a full bug
+-- report about the behaviour it describes -- "only ever uses one barracks", "only
+-- produces spearmen", "queue stops at 2". NONE of that happens, because this
+-- function has never executed: its only call sites sit behind the always-true gate
+-- at the "DEAD GATE" banner near the end of this file
+-- (`if AI_IsMultiplayer() or _local.legacyDrive ~= true then ... return end`,
+--  and _local.legacyDrive is assigned nowhere).
+--
+-- The gate was marked there; the DEFINITIONS were not. That asymmetry is what
+-- misled the reader: you land on `AI_TrainArmy` and see ordinary-looking game code
+-- with no hint that nothing reaches it. So the markers now live here too.
+--
+-- ⇒ Troop production, barracks construction, landmark placement and age advancing
+--   are done by the GAME's built-in AI, not by this mod. Do not infer mod behaviour
+--   from anything under this banner.
+
+-- DEADMARK_AI_TrainArmy-- 
 function AI_TrainArmy(pid, b)
 	local ok, err = pcall(function()
 		if b == nil then return end
@@ -10471,6 +10566,25 @@ function AI_FirstVillager(p)
 	return nil
 end
 
+-- ⚠️⚠️ DEAD: NEVER CALLED FROM ANY LIVE PATH.
+--
+-- 2026-12-03: a user unpacked the .sga, read this function, and wrote a full bug
+-- report about the behaviour it describes -- "only ever uses one barracks", "only
+-- produces spearmen", "queue stops at 2". NONE of that happens, because this
+-- function has never executed: its only call sites sit behind the always-true gate
+-- at the "DEAD GATE" banner near the end of this file
+-- (`if AI_IsMultiplayer() or _local.legacyDrive ~= true then ... return end`,
+--  and _local.legacyDrive is assigned nowhere).
+--
+-- The gate was marked there; the DEFINITIONS were not. That asymmetry is what
+-- misled the reader: you land on `AI_TrainArmy` and see ordinary-looking game code
+-- with no hint that nothing reaches it. So the markers now live here too.
+--
+-- ⇒ Troop production, barracks construction, landmark placement and age advancing
+--   are done by the GAME's built-in AI, not by this mod. Do not infer mod behaviour
+--   from anything under this banner.
+
+-- DEADMARK_AI_CrossMove-- 
 function AI_CrossMove(actorP, actorName, targetP, targetName, label)
 	local ok, err = pcall(function()
 		if actorP == nil or targetP == nil then

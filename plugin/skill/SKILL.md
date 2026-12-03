@@ -88,6 +88,68 @@ state.txt 里 modver= 的值决定能力（插件按它分流）：
 
 ---
 
+## 一之三、如果你去读模组源码：三个必知前提
+
+**⇒ 这一节是为了不再让别人替我们踩一遍。2026-12-03 有使用者解包 `.sga` 读了 `feiyu_mp.scar`，
+把**死区里的代码**当成活行为分析了一整份问题单 —— 那不是他的错，
+因为源码里没有任何地方告诉读者「这一段从没执行过」。**
+
+### ① 源码里有一大片【死区】
+
+`aiassistant.scar` 里有一段约 230 行的 legacy 手操路径，被一个**恒真**的门挡着：
+
+```lua
+if AI_IsMultiplayer() or _local.legacyDrive ~= true then
+  ...
+  return
+end
+```
+
+- `AI_IsMultiplayer()` 在多人局恒真
+- `_local.legacyDrive` **全文件 0 处赋值**，恒为 nil ⇒ `~= true` 也恒真
+
+**⇒ 所以那段永远不会执行。**
+
+**它包含的东西（都是**死的**）：**
+
+```
+AI_TrainArmy / AI_BuildBarracks / AI_FindOwnBuilding / AI_AdvanceAge / AI_TryAgeUp
+MIL_BUILDING / AGE_LANDMARK / AI_SpawnUnit ...
+```
+
+**⇒ 看到这些符号，不要从它们推行为。** 产兵、造兵营、建地标、升时代
+这些事情**在本模组里不是我们做的** —— 是游戏内置 AI 自己做的。
+
+**⇒ 快速判据：在文件里搜 `DEAD GATE`。被标的地方别信它描述的行为。**
+（注意：标记在**调用处**，而函数定义可能在文件很前面 —— 所以要搜，不要靠上下文。）
+
+### ② 探针（`AI_Probe*`）是只读诊断，不是功能
+
+- 多人局里它们**全被 `AI_ProbesAllowed()` 挡掉**（因为它们会本地改 AI ⇒ 掉同步）
+- 单人局里它们会打一堆 `[AI] AIP` / `TK` / `IN` / `SP` / `EC` 行
+- **它们的存在不代表模组在指挥 AI**，只是 API 验证
+
+### ③ 实验装置（`AI_Setup*Test` / `AI_Log*Test`）在死区
+
+`AI_SetupIntentTest` / `AI_LogIntentTest` / `AI_SetupUnitTest` / `AI_LogUnitTest`
+都在同一个死门后面，**从未执行**。
+
+**⚠️ 特别提醒：`AI_LogUnitTest` 里有一句 `PushUnitTypeScoreMultiplier(..., 20.0)`。
+只看源码的人很容易把它当成"模组在猛推兵种分数"，从而怀疑它导致各种异常。
+它从来没跑过。**
+
+### 结论：判断行为，只看三样东西
+
+```
+1. state.txt    资源曲线 / 人口 / pose= / gather=（模组真正推给引擎的东西）
+2. scarlog      [AI] TGT / [AI] AII / [AI] MI APPLIED / [AI] DRV
+3. 游戏里单位实际怎么动
+```
+
+**⇒ 源码只用来回答「这个数字是从哪来的」，不用来回答「模组会做什么」。**
+
+---
+
 ## 二、开工前检查（缺一条就别开）
 
 | 检查项 | 怎么查 | 不满足怎么办 |

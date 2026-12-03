@@ -960,10 +960,37 @@ export function parseState(text, opts = {}) {
   // complete 是最外层的一道闸：读到半截文件时 aip= / sync= 都可能**还没写出来**，
   // 这时候从它们身上推出来的任何结论都不可信。所以「没读全」直接等于「不能指挥」
   // （结论是「过一拍重读」，不是「这局完了」）。
-  out.canCommand =
-    out.complete &&
-    out.aiBound &&
-    (out.aiHostedLocally === true || (out.multiplayer && out.syncRole === 'authority'))
+  // ★★★ 2026-12-03: THE `multiplayer && authority` BRANCH IS GONE, AND IT MUST
+  // STAY GONE.
+  //
+  // It used to read:
+  //     (out.aiHostedLocally === true || (out.multiplayer && out.syncRole === 'authority'))
+  //
+  // The second half said 'I am the broadcast authority, so I can drive an AI that
+  // another machine simulates -- I will broadcast the intent and the peer applies
+  // it'. That was the 2026-11-30 design. It does not work: GE_BroadcastMessage is
+  // never dispatched to mods (six-event control test, v31: BuildItemStart=1,
+  // DamageReceived=5, BroadcastMessage=0), so netAppliedEver has been 0 in every
+  // match since.
+  //
+  // The retraction landed 40 lines below this one (see the aiHostWarning branch
+  // that says '跨机广播对模组不派发 -- 从这个会话指挥不到它'), and nobody removed
+  // THIS line. So the two halves of the same file disagreed, and canCommand won:
+  // it is the only hard gate feiyu_mission has.
+  //
+  // Cost, measured 2026-12-03: a stress-test commander was dispatched to command
+  // an AI hosted on the other PC. It wrote strategy_p3.txt four times, reasoned
+  // carefully about p3's economy, and not one byte ever reached the AI -- while
+  // mission had answered ok:true and the playbook told it 'p3 is yours'.
+  //
+  // A green light that costs a whole agent-run is worse than a false red: a false
+  // red costs one retry, a false green costs the entire session and teaches the
+  // caller something false.
+  //
+  // So: local hosting is the ONLY way to command an AI. If a future version finds
+  // a channel that really delivers, do not restore this OR-expression -- make the
+  // mod report 'the peer confirmed it applied intent N' and require THAT evidence.
+  out.canCommand = out.complete && out.aiBound && out.aiHostedLocally === true
 
   out.aiHostWarning = (() => {
     if (!out.complete) {
@@ -1765,7 +1792,17 @@ export function apply(ctx, config) {
         probe('agentKeys', () => (exec?.agent ? Object.keys(exec.agent).join(',') : undefined))
 
         return {
-          ok: true,
+          // ★ 2026-12-03: `ok` used to be a literal `true` here, so feiyu_status
+          // answered "fine" even when state.txt was half-written (complete=false),
+          // the self-check reported a conflict, or this machine cannot command the
+          // AI (canCommand=false). Callers read `ok` first and stop --- today that
+          // is exactly how a mission read "ok:true, AI is being commanded" while
+          // nothing was reaching the AI.
+          //
+          // Reading the file successfully is now `fileRead`. `ok` means the state
+          // is actually usable.
+          ok: state.complete !== false && state.canCommand !== false,
+          fileRead: true,
           path: p,
           // 把本会话 id 暴露出来：设置页的「唤醒目标」要填的就是它。
           thisSession: exec?.agent?.id ? String(exec.agent.id) : null,
@@ -2064,14 +2101,33 @@ export function apply(ctx, config) {
         for (let p = 1; p <= 8; p++) {
           if (players.includes(p)) continue
           const fp = path.join(gameDirOf(), `strategy_p${p}.txt`)
+          // ★ 2026-12-03: read-failure and write-failure are NOT the same thing.
+          //
+          // This was one try/catch around both, commented 'file absent is the cleanest
+          // state'. Absent IS clean. But a WRITE failure means the leftover file is still
+          // enabled and will keep driving an AI this mission does not own -- and the
+          // catch swallowed it, so disabledSlots did not list it and nothing said a word.
+          // That is the exact failure this loop exists to prevent.
+          let old = null
           try {
-            const old = await readFile(fp, 'utf8')
-            if (!/^ai_intent_enable=1/m.test(old)) continue
-            const off = old.replace(/^ai_intent_enable=.*$/m, 'ai_intent_enable=0')
+            old = await readFile(fp, 'utf8')
+          } catch (e) {
+            if (e && e.code === 'ENOENT') continue // really absent -- clean
+            warnings.push(
+              `读不到 strategy_p${p}.txt（${String(e?.message ?? e)}）—— 无法确定它是不是残留启用着。`,
+            )
+            continue
+          }
+          if (!/^\uFEFF?ai_intent_enable=1/m.test(old)) continue
+          const off = old.replace(/^ai_intent_enable=.*$/m, 'ai_intent_enable=0')
+          try {
             await writeFile(fp, off, 'utf8')
             disabled.push(p)
-          } catch {
-            /* 文件不存在就是最干净的状态 */
+          } catch (e) {
+            warnings.push(
+              `strategy_p${p}.txt 残留启用着但写不进去（${String(e?.message ?? e)}）—— ` +
+                `这个槽位这一局可能仍在被指挥，而 disabledSlots 里不会有它。`,
+            )
           }
         }
 
@@ -2992,6 +3048,7 @@ export function apply(ctx, config) {
             let mpKnown = false
             let isMultiplayer = false
             let mpWhy = ''
+            let mpIncomplete = false
             let modver = null
             let stText = null
             try {
@@ -3008,6 +3065,17 @@ export function apply(ctx, config) {
                 mpWhy = `state.txt 解析失败（${String(e?.message ?? e)}）`
               }
               if (st !== null) {
+                // ★ Half-written state.txt is the dangerous case, and it is NOT
+                // the same as "no match running". The mod rewrites the whole file
+                // each tick (no atomic replace -- its own comment says so), so a
+                // read that lands mid-rewrite has no sync= line at all.
+                //
+                // Before this fix an unknown sync= fell through to mpKnown=false,
+                // which ALLOWED build/abilities/target. That is the wrong side:
+                // those three are exactly the verbs that desync a lockstep match.
+                // Writing intents before a match exists is normal and stays
+                // allowed, so the distinction has to be `complete`, not `mpKnown`.
+                mpIncomplete = (st.complete === false)
                 const syncVal = String((st.raw && st.raw.sync) || '').trim().toLowerCase()
                 if (syncVal.startsWith('multiplayer')) {
                   mpKnown = true
@@ -3074,12 +3142,32 @@ export function apply(ctx, config) {
                 }
               }
               // 版本已知且允许 ⇒ 继续（v22 单机版、或将来修好 target 的版本）
+            } else if (mpIncomplete) {
+              // ★ 2026-12-03: 读到半截 state.txt —— 这是【最危险】的一支，不是「没开对局」。
+              //
+              // state.txt 每拍整篇重写、没有原子替换。撞上重写的读法会缺 sync= 行，
+              // 从前它落到 mpKnown=false 然后【放行】—— 而这三个动词正是会让锁步分叉的那三个。
+              // 判不了的时候要选对错里更安全的一边：拒写，让调用方下一拍重试。
+              return {
+                ok: false,
+                errors: [
+                  `这一份 state.txt 没读全（${mpWhy}）—— 判不出是不是多人局，` +
+                    `而 build / abilities / target 在多人局会让两端分叉。` +
+                    `所以这次【一个字都不写】。等一拍（约 5 秒）重读 state.txt 再调一次。` +
+                    `如果你确定这局是单人（或还没开局），先把 pose / gather 单独传进来，` +
+                    `那两组在任何情况下都安全。`,
+                ],
+                warnings: [],
+                players: args.player !== undefined ? [args.player] : args.players ?? [],
+                fields: {},
+                wrote: [],
+              }
             } else if (!mpKnown) {
-              // 判不了是不是多人局：没开对局时写文件是正常操作，所以放行 + 警告。
+              // 确实读不到 state.txt（文件不存在 / 解析失败）：没开对局时写意图是正常操作。
               warnings.push(
-                `无法判断是不是多人局（${mpWhy}）—— 这次放行：没开对局时写文件是正常的。` +
-                  `⚠️ 但要记住：多人局里 build / abilities / target 会按【模组版本】被拒绝` +
-                  `（当前已知：v22 单人版全开；v23~v26 只允许 pose + gather）。`,
+                `读不到可用的 state.txt（${mpWhy}）—— 这一步放行：没开对局时写意图文件是正常的。` +
+                  `⚠️ 但如果你【正在一局多人对战里】，build / abilities / target 在多人局一律被拒` +
+                  `（与模组版本无关）。看不到 state.txt 本身可能就是个信号。`,
               )
             }
           }

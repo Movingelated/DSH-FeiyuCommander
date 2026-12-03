@@ -158,6 +158,7 @@ MIL_BUILDING / AGE_LANDMARK / AI_SpawnUnit ...
 | 大厅能选到「大肥鱼」模式 | 游戏模式页签里能看到 | 同上 |
 | `maxDepth` 至少 2 | `~/.dsh/profiles/<profile>/cordis.patch.yml` 里有 `- id: subagent / maxDepth: 2` | 加上，字段是 volatile 立即生效 |
 | 并发池够用 | 单边需 4 席（1 方面军 + 3 参谋），双面需 8 | 默认 8 够用；双面若还想留余量可抬 `maxActiveSubagents` |
+| 游戏启动项里有 `-dev` | Steam -> 属性 -> 通用 -> 启动选项；作者的设置是 `-dev -nomovies`。两台参与联机的机器都要设 | 加上。没有它模组不加载，日志里看不到 `Registering module Mod` |
 | 小脑在写 `state.txt` | 游戏目录下 `state.txt` 的 `tick=` 在推进 | 小脑没加载，查 scarlog |
 
 ---

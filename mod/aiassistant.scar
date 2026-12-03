@@ -1702,7 +1702,7 @@ AI_UNIT_HP = {
 -- Lineage: 21 and below = the merged build (one mod, two sets of semantics).
 --          22 = single-player fork  /  23 = multiplayer fork (this one).
 -- Check the other build before publishing.
-AI_MOD_VERSION = "41"
+AI_MOD_VERSION = "42"
 
 function AI_UnitHP(bpName)
 	if bpName == nil or AI_UNIT_HP == nil then return 0 end

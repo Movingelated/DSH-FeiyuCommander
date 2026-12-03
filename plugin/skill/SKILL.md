@@ -158,6 +158,7 @@ MIL_BUILDING / AGE_LANDMARK / AI_SpawnUnit ...
 | 大厅能选到「大肥鱼」模式 | 游戏模式页签里能看到 | 同上 |
 | `maxDepth` 至少 2 | `~/.dsh/profiles/<profile>/cordis.patch.yml` 里有 `- id: subagent / maxDepth: 2` | 加上，字段是 volatile 立即生效 |
 | 并发池够用 | 单边需 4 席（1 方面军 + 3 参谋），双面需 8 | 默认 8 够用；双面若还想留余量可抬 `maxActiveSubagents` |
+| 两台启用的 mod 集合一致 | `mods_meta_data.lua` 里 `enabled=true` 的条目两边完全相同 | 把多出来的那条禁用。⚠️ 2026-12-03 实测：一台悄悄多启用了一个 16.7 MB 内容包，两台 mod 集合不一致会直接锁步分叉，而且没有任何机制会告诉你原因。文件不在 `mods\` 下；字段顺序不固定，要按 `{...}` 块解析 |
 | 小脑在写 `state.txt` | 游戏目录下 `state.txt` 的 `tick=` 在推进 | 小脑没加载，查 scarlog |
 
 ---

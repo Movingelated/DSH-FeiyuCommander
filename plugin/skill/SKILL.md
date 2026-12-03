@@ -548,6 +548,17 @@ ai_intent_enable=0
 
 ### 7.1 指挥通道与预判（指挥官必读）
 
+> **⚠️ 多人局警告：本节描述的 `target` 通道在多人局是关闭的。**
+>
+> `feiyu_intent` 带 `targetKind`/`targetX`/`targetZ`/`targetPlan`/`targetLeash`/`targetRange`
+> 任何一项，在多人局都会返回 `ok:false`、`wrote:[]`，一个字都不写。
+> 原因见 §一之二：`Encounter` 是 Lua 层对象、不参与锁步复制，部队一动两端就分叉。
+>
+> **⇒ 多人局里你能用的是 `pose` + `gather`**：
+> 让 AI 自己攒兵、自己找目标打，但**不能点名打哪个点**。
+> 下面的 `target` 表格只适用于**单人局**。
+
+
 **只有一条通道：`feiyu_intent`。** 它落到引擎的 `Encounter` 上（AI 自己的任务系统），所以挂上去
 就不会被内置 AI 重新分派抢走。节拍：1 拍 = 5 秒（单人默认），多人 2 拍 = 10 秒。
 

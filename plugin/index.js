@@ -1673,11 +1673,16 @@ export const INTENT_KEY_ORDER = [
  * 模组解析并不依赖顺序，但人是按顺序读的）。
  *
  * @param {string} existingText 现有文件正文（读不到就给 ''）
- * @param {object} [opts] `{ knownKeys }` 覆盖白名单（自测用）
+ * @param {object} [opts] `{ knownKeys, knownPatterns }` 覆盖白名单（自测用）
+ *   `knownPatterns` 是**额外**的键名正则（非全局、无 g 标志）。加它是因为
+ *   `ai_stage_*` 的键名是动态的（`ai_stage_<n>_<字段>`），放不进定长的 knownKeys；
+ *   只有本次真的要重写时间线时调用方才传 `/^ai_stage_/`，否则手写的照旧保留。
  * @returns {Array<{line: string, key: string|null}>} key=null 表示注释/非 key=value 行
  */
 export function preservedIntentLines(existingText, opts = {}) {
   const known = new Set(Array.isArray(opts.knownKeys) ? opts.knownKeys : INTENT_KEY_ORDER)
+  const patterns = Array.isArray(opts.knownPatterns) ? opts.knownPatterns : []
+  const isKnown = (key) => known.has(key) || patterns.some((re) => re instanceof RegExp && re.test(key))
   const kept = []
   // 容得下 UTF-8 BOM：PowerShell 的 `Set-Content -Encoding UTF8` 和部分编辑器的
   // 「带 BOM 保存」会把它塞在文件头。不剥掉的话第一行的 key= 认不出来，会被当成
@@ -1691,7 +1696,7 @@ export function preservedIntentLines(existingText, opts = {}) {
     if (/^#\s*\[feiyu_intent\]/i.test(t)) continue
     if (/^#\s*\S+:\s*seeded by feiyu_mission/i.test(t)) continue
     const m = /^([A-Za-z_][A-Za-z0-9_]*)\s*=/.exec(t)
-    if (m && known.has(m[1])) continue
+    if (m && isKnown(m[1])) continue
     kept.push({ line, key: m ? m[1] : null })
   }
   return kept
@@ -2990,11 +2995,344 @@ export function apply(ctx, config) {
     turtle: { defensive: 1.6, popcap: 1.3, production: 1.15 },
   }
 
+  // ---- 分阶段意图（ai_stage_*）----
+  //
+  // 模组侧早就支持「意图时间线」：一份文件里排好「400 tick 守、460 tick 推」，由模组
+  // 自己在每个模拟 tick 上按序叠加 —— 指挥官不必每 10 秒醒一次重写文件。
+  // 但插件侧从来只**保住**手写的 ai_stage_*（preservedIntentLines），一个写者都没有，
+  // 于是 DETAIL.md 教人手写、工具却写不出来。`stages` 这个参数把那一半补上。
+  //
+  // ⚠️ 语法照模组抄，不是这边发明的（mod/aiassistant.scar 的 AI_StageEntry）：
+  //      ai_stage_count=<N>
+  //      ai_stage_<n>_at=<模拟 tick>
+  //      ai_stage_<n>_<field>   field ∈ {pose, pose_weight, gather_<资源>,
+  //                                      build_<类别>, target_<字段>, ability}
+  //    对不上的字段名会被模组打成 `[AI] STAGE pN ERROR ... unknown stage field`
+  //    ——解析在、应用没有。所以这边对不上就**报错不写**，不制造第二种假绿灯。
+  //
+  // 上限 8 段也是抄的（模组的 AI_STAGE_MAX）：超了模组夹到 8 并打
+  // "the higher stages are IGNORED"，文件看着排好了、实际只跑前 8 段。
+  const AI_STAGE_MAX = 8
+
+  // 阶段字段 → `ai_stage_<n>_<x>` 里的那个 <x>。
+  // 与扁平键的对应就是「去掉 ai_ 前缀」（模组注释原话），所以别在这里另起名字。
+  const STAGE_FIELD_OF = {
+    pose: 'pose',
+    poseWeight: 'pose_weight',
+    weight: 'pose_weight', // 模组两种写法都收（AI_StageEntry: pose_weight | weight）
+    gather: 'gather', // 特殊：拆成 gather_food / gather_wood / gather_gold / gather_stone
+    build: 'build', // 特殊：build_<类别>
+    buildPhase: 'build', // 特殊：先按 BUILD_PHASES 展开，再走 build_<类别>
+    abilities: 'ability', // 特殊：拼成一条 name:优先级,name:优先级
+    ability: 'ability',
+    targetKind: 'target_kind',
+    targetX: 'target_x',
+    targetZ: 'target_z',
+    targetPlan: 'target_plan',
+    targetLeash: 'target_leash',
+    targetRange: 'target_range',
+  }
+  const STAGE_LEGAL_KEYS = ['at'].concat(Object.keys(STAGE_FIELD_OF))
+
   const normalizePose = (raw) => {
     const n = String(raw || '').trim().toLowerCase()
     if (POSE_NAMES.indexOf(n) >= 0) return { pose: n, note: null }
     if (POSE_ALIAS[n]) return { pose: POSE_ALIAS[n], note: `pose '${raw}' 按别名归一成 '${POSE_ALIAS[n]}'` }
     return { pose: null, note: null }
+  }
+
+  /**
+   * 把 `stages:[...]` 展开成模组认识的 `ai_stage_*` 行。
+   *
+   * 纯函数：不读 args、不写盘、不知道 tick —— 只做「参数 → 文件行」的翻译，
+   * 校验结论放进 errors / warnings 交回调用方（由 execute 决定是拒写还是放行）。
+   *
+   * 为什么不复用下面 execute 里那一大段扁平校验：扁平段的 gather 必须和 = 1.00、
+   * 一次调用只写一组值；而阶段是**叠加**语义 —— 模组按 key 覆盖（AI_StageMergeInto），
+   * 只给 gather.food 是完全合法的，其余资源沿用文件里扁平的 ai_gather_*。
+   * 硬套扁平的「和必须 1.00」会把正确的用法判成错的。
+   *
+   * @returns {{count:number, lines:string[], keysByStage:object,
+   *            needs:{build:number[], ability:number[], target:number[]},
+   *            errors:string[], warnings:string[]}}
+   */
+  const parseStages = (raw) => {
+    const out = {
+      count: 0,
+      lines: [],
+      keysByStage: {}, // {2: ['at','pose','build_production',...]} —— 复盘用
+      // 哪几段用到了【被多人闸门管】的三族键。空数组 = 这段只碰 pose/gather，多人局也安全。
+      needs: { build: [], ability: [], target: [] },
+      errors: [],
+      warnings: [],
+    }
+    if (raw === undefined || raw === null) return out
+    if (!Array.isArray(raw)) {
+      out.errors.push(
+        `stages 必须是数组（每项一个阶段对象）。收到的是 ${raw === null ? 'null' : typeof raw} —— ` +
+          `形如 [{at:400, pose:'defense'}, {at:460, pose:'ranged', buildPhase:'army'}]。`,
+      )
+      return out
+    }
+    if (raw.length === 0) {
+      out.warnings.push(
+        'stages 是空数组：这次不写任何分阶段意图，也**不会**删掉文件里已有的 ai_stage_* 时间线。',
+      )
+      return out
+    }
+    if (raw.length > AI_STAGE_MAX) {
+      out.errors.push(
+        `stages 给了 ${raw.length} 段，超过模组上限 ${AI_STAGE_MAX} 段（mod 的 AI_STAGE_MAX）—— ` +
+          `多出来的段模组会**直接忽略**（[AI] STAGE ... the higher stages are IGNORED），` +
+          `而文件里看着像排好了。砍到 ${AI_STAGE_MAX} 段以内，或拆成几次调用分别写。`,
+      )
+      return out
+    }
+
+    const RES_KEYS = ['food', 'wood', 'gold', 'stone']
+    const atList = []
+    out.count = raw.length
+    out.lines.push(`ai_stage_count=${raw.length}`)
+
+    for (let i = 0; i < raw.length; i += 1) {
+      const n = i + 1
+      const st = raw[i]
+      const tag = `stages[${i}]（第 ${n} 段）`
+      const err = (m) => out.errors.push(`${tag} ${m}`)
+      const warn = (m) => out.warnings.push(`${tag} ${m}`)
+      if (st === null || typeof st !== 'object' || Array.isArray(st)) {
+        err(`必须是对象，形如 {at:400, pose:'defense'}。`)
+        continue
+      }
+      const has = (k) => Object.prototype.hasOwnProperty.call(st, k) && st[k] !== undefined && st[k] !== null
+
+      // ---- at：正整数模拟 tick ----
+      // 模组侧 at 认不出数字时**永不触发**（st.atRaw ⇒ "has no ai_stage_N_at; this stage
+      // NEVER fires"），所以这里直接拒写，而不是让它写进文件后永远沉默。
+      let atNum = null
+      if (!has('at') || String(st.at).trim() === '') {
+        err('缺 at —— 必须给这个阶段生效的**模拟 tick**（引擎 8 simtick/秒，400 ≈ 开局后 50 秒）。')
+      } else {
+        const a = Number(st.at)
+        if (!Number.isFinite(a) || !Number.isInteger(a) || a <= 0) {
+          err(`at='${st.at}' 必须是正整数（模拟 tick，不是秒、不是拍）。`)
+        } else {
+          atNum = a
+          atList.push({ n, at: a })
+        }
+      }
+
+      // ---- 未知键：先挑出来，再逐个字段翻译 ----
+      for (const k of Object.keys(st)) {
+        if (STAGE_LEGAL_KEYS.indexOf(k) >= 0) continue
+        if (k === 'abilties') {
+          err(`不认识键 'abilties' —— 拼写应该是 abilities（{能力短名: 整数优先级}）。`)
+        } else if (k === 'applyAtTick' || k === 'apply_at_tick') {
+          err(`apply_at_tick 是**顶层**键，不能放进阶段 —— 阶段的生效时刻用 at（模组对此有明文报错）。`)
+        } else if (k === 'enable' || k === 'intent_enable') {
+          err(`enable 是**顶层**键，不能放进阶段（阶段不携带「接管开关」）。`)
+        } else if (k === 'delay' || k === 'second' || k === 'seconds' || k === 'time') {
+          err(
+            `不认识键 '${k}' —— 阶段的时刻叫 at，单位是**模拟 tick**不是秒。` +
+              `换算：simtick = 现在的 simtick + 秒 × ${SIMTICK_PER_SEC}（feiyu_status 的 simtick 字段）。`,
+          )
+        } else {
+          err(`不认识键 '${k}'。阶段里能用：${STAGE_LEGAL_KEYS.join(' / ')}。`)
+        }
+      }
+
+      const kv = [] // 这一段的 `x=y`（不带 ai_stage_N_ 前缀）
+      const used = []
+      const put = (suffix, value) => {
+        kv.push(`${suffix}=${value}`)
+        used.push(suffix)
+      }
+
+      // ---- pose ----
+      if (has('pose') && String(st.pose).trim() !== '') {
+        const r = normalizePose(st.pose)
+        if (r.pose === null) err(`pose '${st.pose}' 不是合法姿态。合法值：${POSE_NAMES.join(' / ')}`)
+        else {
+          put('pose', r.pose)
+          if (r.note) warn(r.note)
+        }
+      }
+      // ---- 姿态权重（模组认 pose_weight 与 weight 两种写法，这里统一发 pose_weight）----
+      const pwRaw = has('poseWeight') ? st.poseWeight : has('weight') ? st.weight : undefined
+      if (pwRaw !== undefined) {
+        const w = Number(pwRaw)
+        if (!Number.isFinite(w) || w < 0 || w > 1) err(`poseWeight ${pwRaw} 必须在 0~1 之间`)
+        else put('pose_weight', w)
+      }
+
+      // ---- gather：对象拆成 4 个键（阶段里**允许只给一部分**）----
+      if (has('gather')) {
+        const g = st.gather
+        if (g === null || typeof g !== 'object' || Array.isArray(g)) {
+          err('gather 必须是对象，如 {food:0.4, wood:0.3}。')
+        } else {
+          let sum = 0
+          let cnt = 0
+          for (const k of Object.keys(g)) {
+            if (RES_KEYS.indexOf(k) < 0) {
+              err(`gather.${k} 不认识 —— 只有 ${RES_KEYS.join(' / ')}（模组会把它当 gather_${k} 拒收）。`)
+              continue
+            }
+            const v = Number(g[k])
+            if (!Number.isFinite(v) || v < 0 || v > 1) {
+              err(`gather.${k} = ${g[k]} 非法（必须是 0~1 的数字）。`)
+              continue
+            }
+            put(`gather_${k}`, v)
+            sum += v
+            cnt += 1
+          }
+          if (cnt > 0 && cnt < RES_KEYS.length) {
+            warn(
+              `gather 只给了 ${cnt} 项 —— 阶段是**叠加**的：其余资源沿用文件里扁平的 ` +
+                `ai_gather_*，没写扁平键就是模组出厂配比（food 0.40 / wood 0.25 / gold 0.33 / stone 0.02）。`,
+            )
+          }
+          if (cnt === RES_KEYS.length && Math.abs(sum - 1) > 0.02) {
+            warn(
+              `gather 四项都给全了，但和 = ${sum.toFixed(2)}，不是 1.00。` +
+                `在阶段里这是**合法**的（模组按 key 覆盖、不归一化），但四项全给就等于整组替换 —— ` +
+                `差多少配比就偏多少。`,
+            )
+          }
+        }
+      }
+
+      // ---- build / buildPhase：段内的 buildPhase 也展开成 build_<类别> ----
+      let stBuild = {}
+      if (has('build')) {
+        const b = st.build
+        if (b === null || typeof b !== 'object' || Array.isArray(b)) err('build 必须是对象，如 {production:1.3}。')
+        else stBuild = { ...b }
+      }
+      if (has('buildPhase') && String(st.buildPhase).trim() !== '') {
+        const phKey = String(st.buildPhase).trim().toLowerCase()
+        const table = BUILD_PHASES[phKey]
+        if (!table) {
+          err(`buildPhase '${st.buildPhase}' 不认识。合法值：${Object.keys(BUILD_PHASES).join(' / ')}`)
+        } else {
+          // 显式 build 覆盖同名类别（与扁平段同一套规则）
+          const over = Object.keys(stBuild).filter((k) => table[k] !== undefined)
+          stBuild = { ...table, ...stBuild }
+          warn(
+            `buildPhase='${phKey}' 已展开成 ${Object.keys(table).length} 类倍数` +
+              (over.length ? `；其中 ${over.join(' / ')} 被段内 build 覆盖。` : '。'),
+          )
+        }
+      }
+      if (Object.keys(stBuild).length > 0) {
+        for (const k of Object.keys(stBuild)) {
+          if (BUILD_NAMES.indexOf(k) < 0) {
+            err(`build.${k} 不认识。合法类别：${BUILD_NAMES.join(' / ')}`)
+          }
+        }
+        // 按 BUILD_NAMES 的固定顺序发（阶段签名 AI_StageSig 吃的是文件顺序，
+        // 顺序随对象字面量抖动会让同一份时间线每拍判成"定义变了"而重新触发）。
+        for (const cat of BUILD_NAMES) {
+          if (stBuild[cat] === undefined) continue
+          const v = Number(stBuild[cat])
+          if (!Number.isFinite(v) || v <= 0) {
+            err(
+              `build.${cat} = ${stBuild[cat]} 非法：模组只在 n > 0 时接受评分倍数，` +
+                '0 或负数会被**静默忽略**（模组 ai_build_* 那条分支写的是 n > 0）。',
+            )
+            continue
+          }
+          put(`build_${cat}`, v)
+        }
+      }
+
+      // ---- abilities：对象 → 一条 `name:优先级,name:优先级` ----
+      // 模组用 ^([^:]+):(-?%d+)$ 逐段拆，所以名字里不许有冒号/逗号、优先级必须是整数。
+      const ab = has('abilities') ? st.abilities : has('ability') ? st.ability : undefined
+      if (ab !== undefined) {
+        if (ab === null || typeof ab !== 'object' || Array.isArray(ab)) {
+          err('abilities 必须是对象 {能力短名: 整数优先级}，如 {monk_conversion:-1}。')
+        } else {
+          const pairs = []
+          for (const nm of Object.keys(ab)) {
+            const pr = Number(ab[nm])
+            if (!Number.isInteger(pr)) {
+              err(`abilities.${nm} = ${ab[nm]} 必须是**整数**优先级（-1 = 禁用，>0 = 重设；模组只认 name:整数）。`)
+              continue
+            }
+            if (nm === '' || /[,:]/.test(nm)) {
+              err(`abilities 的键 '${nm}' 不能含逗号或冒号（模组按 name:优先级 拆行）。`)
+              continue
+            }
+            pairs.push(`${nm}:${pr}`)
+          }
+          if (pairs.length > 0) put('ability', pairs.join(','))
+        }
+      }
+
+      // ---- target ----
+      let stKind = null
+      if (has('targetKind') && String(st.targetKind).trim() !== '') {
+        stKind = String(st.targetKind).trim().toLowerCase()
+        if (TARGET_KINDS.indexOf(stKind) < 0) {
+          err(`targetKind '${st.targetKind}' 非法。合法值：${TARGET_KINDS.join(' / ')}`)
+          stKind = null
+        } else put('target_kind', stKind)
+      }
+      for (const [k, suffix] of [['targetX', 'target_x'], ['targetZ', 'target_z']]) {
+        if (!has(k)) continue
+        const v = Number(st[k])
+        if (!Number.isFinite(v)) err(`${k} = ${st[k]} 不是数字（相对该 AI 自己 TC 的偏移）。`)
+        else put(suffix, v)
+      }
+      if (has('targetPlan') && String(st.targetPlan).trim() !== '') {
+        const plan = String(st.targetPlan).trim()
+        const hit = TARGET_PLANS.find((x) => x.toLowerCase() === plan.toLowerCase())
+        if (!hit) err(`targetPlan '${plan}' 非法。合法值：${TARGET_PLANS.join(' / ')}（首字母大写）`)
+        else {
+          if (hit !== plan) warn(`targetPlan '${plan}' 已归一为 '${hit}'（引擎要求首字母大写）`)
+          put('target_plan', hit)
+        }
+      }
+      for (const [k, suffix] of [['targetLeash', 'target_leash'], ['targetRange', 'target_range']]) {
+        if (!has(k)) continue
+        const v = Number(st[k])
+        if (!Number.isFinite(v)) err(`${k} = ${st[k]} 不是数字。`)
+        else put(suffix, v)
+      }
+      // point 缺坐标：模组按 key 叠加，这段只给 kind 的话坐标会沿用文件里扁平的
+      // ai_target_x/z —— 没写就是 nil，Encounter 建不出来。
+      if (stKind === 'point' && !has('targetX') && !has('targetZ')) {
+        warn(
+          'targetKind=point 但本段没给 targetX/targetZ —— 坐标会沿用文件里扁平的 ai_target_x/z，' +
+            '没有就是空 ⇒ Encounter 建不出来（部队不会动，也不会报错）。',
+        )
+      }
+
+      // ---- 汇总本段 ----
+      if (atNum !== null) out.lines.push(`ai_stage_${n}_at=${atNum}`)
+      for (const s of kv) out.lines.push(`ai_stage_${n}_${s}`)
+      out.keysByStage[n] = ['at'].concat(used)
+      if (kv.length === 0) {
+        warn(`只有 at、没有任何字段 —— 这一段什么都不做（模组会打 WARN "has no fields; it does nothing"）。`)
+      }
+      // 多人闸门要看的：这三族键各自出现在哪几段
+      if (used.some((k) => k.startsWith('build_') || k === 'build')) out.needs.build.push(n)
+      if (used.indexOf('ability') >= 0) out.needs.ability.push(n)
+      if (used.some((k) => k.startsWith('target_') || k === 'target_kind')) out.needs.target.push(n)
+    }
+
+    // 时段顺序：不硬性要求递增（模组按序号叠加、后一段赢），但倒序几乎一定是笔误。
+    for (let i = 1; i < atList.length; i += 1) {
+      if (atList[i].at <= atList[i - 1].at) {
+        out.warnings.push(
+          `stages 的 at 不是递增的（第 ${atList[i - 1].n} 段 ${atList[i - 1].at} → 第 ${atList[i].n} 段 ${atList[i].at}）` +
+            `—— 模组按**序号**叠加、后一段赢，不是按时刻排序。倒序通常是笔误。`,
+        )
+      }
+    }
+    return out
   }
 
   ctx.tools.register(
@@ -3024,8 +3362,22 @@ export function apply(ctx, config) {
         '把**不属于自己白名单**的行原样接在正文后面（`ai_stage_*` 时间线、' +
         '`ai_scan_every` / `ai_apply_every` / `ai_econ_every`、' +
         '以及你自己的 `#` 注释）。保留的键名在返回体的 `preserved` 里列出来。' +
+        '（例外是 `stages`：**传了它就整条时间线由本工具重写**，文件里旧的 `ai_stage_*` 行会被替换；' +
+        '不传则照旧原样保留。）' +
         '（`apply_at_tick` 是例外：读得到 simtick 时它由本工具写，你手写的那一行会被**替换**；' +
         '读不到 simtick 时本工具不写它，你手写的那一行才会被保留。）' +
+        '\n**`stages` —— 分阶段意图（时间线）**：一次排好「什么 tick 用哪套意图」，' +
+        '由**模组自己**在到点时应用（AI_StageApplyDue），不必每 10 秒醒来重写文件。' +
+        '每项 = `{at, ...任意扁平键}`，`at` 是**模拟 tick**（引擎 ' +
+        `${SIMTICK_PER_SEC} simtick/秒，起点是 state.txt 的 simtick），` +
+        `上限 ${AI_STAGE_MAX} 段（模组 AI_STAGE_MAX，超了模组会忽略多出来的段）。` +
+        '例：[{at:400, pose:"defense", buildPhase:"turtle"}, {at:460, pose:"ranged", buildPhase:"army"}]。' +
+        '段内可用：pose / poseWeight / gather / build / buildPhase / abilities / ' +
+        'targetKind / targetX / targetZ / targetPlan / targetLeash / targetRange。' +
+        '阶段是**叠加**语义：只给 gather.food 也合法（其余沿用文件里扁平的 ai_gather_*），' +
+        '后一段覆盖前一段的同名字段；`buildPhase` 在段内照样展开成 `ai_stage_N_build_*`。' +
+        '⚠️ 多人局走同一道闸门：段里出现 build / abilities / target 的键就整条拒收' +
+        '（阶段只决定「什么时候应用」，不改变「哪些动词会被复制」）；只带 pose / gather 的段可以写。' +
         '\n⚠️ 但白名单**内**的扁平键（`ai_pose` / `ai_gather_*` / `ai_target_*` / `ai_build_*` / `ai_ability`）' +
         '仍然是「这次传什么就有什么」：没传的会被清掉，模组按整份文件重建意图表，缺的键回落到出厂值。' +
         '要保住它们就得在这次调用里一起传。',
@@ -3096,7 +3448,17 @@ export function apply(ctx, config) {
             '省略 = 自动挑 distToOurTC 最小、且有可用速度的那个（最迫近的威胁）。' +
             '多 AI 同时写意图时建议显式指定 —— 否则所有人生成的是同一个位移向量。',
         },
-        targetPlan: { type: 'string', description: `Encounter 计划：${TARGET_PLANS.join(' / ')}（首字母大写）。` },
+        targetPlan: {
+          type: 'string',
+          description:
+            `Encounter 计划：${TARGET_PLANS.join(' / ')}（首字母大写）。` +
+            '\n⚠️ 判据更正（2026-12-03）：`Attack` 的 `start` 是**阶段名**（字符串 "Main"），' +
+            '实现在 `phases.Main` 表里；`Move` / `Defend` 的 `start` 是**函数**。' +
+            '**两种都是正常写法** —— 早先那句「`Attack.start` 要是 `<function>` 才算好」是错的，' +
+            '据此判出的「Attack 是空壳」已撤回（实测 `[AI] ENC Attack.phases.Main = table: ...`，实现一直在）。' +
+            '判断 Attack 到底可不可用，只看**部队有没有真的动**：' +
+            '`[AI] TGT pN -> ... plan=Attack squads=N` 之后再读 distHome / 位置，别拿 start 的类型当证据。',
+        },
         targetLeash: {
           type: 'number',
           description:
@@ -3170,7 +3532,23 @@ export function apply(ctx, config) {
             'army（成军：生产+小队+人口）/ turtle（龟缩：防御+人口+少量生产）。' +
             '显式 build 里同名的类别会覆盖展开值（例：{buildPhase:"army", build:{production:1.2}}）。' +
             '⚠️ 这套倍数是起点、没做过 A/B 对照局，用之前先跑两局同图同文明比 comp=。' +
-            '⚠️ 多人局同样被拒（它最终就是 build）。',
+            '⚠️ 多人局同样被拒（它最终就是 build）。' +
+            '\n段内也能用（`stages:[{at:400, buildPhase:"turtle"}]`）—— 那时展开成 `ai_stage_N_build_*`。',
+        },
+        stages: {
+          type: 'array',
+          description:
+            '**分阶段意图**（时间线）：[{at:400, pose:"defense"}, {at:460, pose:"ranged", buildPhase:"army"}]。' +
+            '每项一个阶段，`at` 是**模拟 tick**（正整数；引擎 8 simtick/秒，起点见 state.txt 的 simtick），' +
+            `其余键与顶层同名同义（pose / poseWeight / gather / build / buildPhase / abilities / ` +
+            `targetKind / targetX / targetZ / targetPlan / targetLeash / targetRange），` +
+            `最多 ${AI_STAGE_MAX} 段。` +
+            '展开成模组的 ai_stage_count / ai_stage_N_at / ai_stage_N_<字段>（gather 拆 4 个键，' +
+            'build 拆成 build_<类别>，abilities 拼成一条 name:优先级,name:优先级）。' +
+            '阶段是**叠加**：模组按序号应用、后一段覆盖同名字段，只给一部分 gather 也合法。' +
+            '⚠️ 多人局走同一道闸门 —— 段里有 build / abilities / target 就整条拒收，' +
+            '只带 pose / gather 的段可以写。' +
+            '⚠️ 传了就重写整条时间线（文件里旧的 ai_stage_* 行会被替换）。',
         },
         reason: { type: 'string', description: '一句话理由，会写成文件第一行的 # 注释。复盘时全靠它。' },
         dryRun: { type: 'boolean', description: 'true = 只校验不写，返回将要写入的文本。' },
@@ -3214,6 +3592,19 @@ export function apply(ctx, config) {
             )
           }
         }
+        // ---- 分阶段意图：stages → ai_stage_* ----
+        //
+        // 位置有讲究：必须和 buildPhase 一样放在【多人闸门】**之前**。闸门读的是
+        // hasBuild / hasAbilities / hasTarget，如果等闸门之后再展开，多人局看到的就是一个
+        // 「没传 build / abilities / target」的调用 —— 放行，然后写出一份带 build 倍数
+        // 的时间线。那就正好踩了红线：一个不受闸门管、又会改变 AI 行为的东西。
+        //
+        // needs 里记录哪几段用到了这三族键，闸门据此拒收并说清是**第几段**。
+        const stageParsed = parseStages(args.stages)
+        for (const e of stageParsed.errors) errors.push(e)
+        for (const w of stageParsed.warnings) warnings.push(w)
+        const stageLines = stageParsed.lines
+
         // ---- 按【正在运行的模组版本】决定哪些动词可以用 ----
         //
         // 判据不是「这个动词好不好」，而是「引擎会不会把它的结果同步给对端」：
@@ -3280,11 +3671,13 @@ const LAST_KNOWN_MODE = { value: null }
 const MP_CAPS = { build: false, ability: false, target: false }
 
           const hasBuild =
-            args.build !== undefined && args.build !== null &&
-            typeof args.build === 'object' && Object.keys(args.build).length > 0
+            (args.build !== undefined && args.build !== null &&
+              typeof args.build === 'object' && Object.keys(args.build).length > 0) ||
+            stageParsed.needs.build.length > 0
           const hasAbilities =
-            args.abilities !== undefined && args.abilities !== null &&
-            typeof args.abilities === 'object' && Object.keys(args.abilities).length > 0
+            (args.abilities !== undefined && args.abilities !== null &&
+              typeof args.abilities === 'object' && Object.keys(args.abilities).length > 0) ||
+            stageParsed.needs.ability.length > 0
           // ★ 2026-12-03: targetPlan / targetLeash / targetRange 也算「给了 target」。
           //
           // 从前判据只看 targetKind/X/Z，只传 plan、只传 leash 时 hasTarget=false，
@@ -3297,7 +3690,8 @@ const MP_CAPS = { build: false, ability: false, target: false }
             (args.targetPlan !== undefined && args.targetPlan !== null &&
               String(args.targetPlan).trim() !== '') ||
             args.targetX !== undefined || args.targetZ !== undefined ||
-            args.targetLeash !== undefined || args.targetRange !== undefined
+            args.targetLeash !== undefined || args.targetRange !== undefined ||
+            stageParsed.needs.target.length > 0
 
           if (hasBuild || hasAbilities || hasTarget) {
             let mpKnown = false
@@ -3370,17 +3764,22 @@ const MP_CAPS = { build: false, ability: false, target: false }
               const eff = caps
               const bad = []
               const reasons = []
+              // ★ 新增 stages 之后：这三族键也可能藏在**阶段**里（ai_stage_N_build_* 等）。
+              // 模组的阶段叠加最终落到同一批引擎写操作上，所以「顶层不许」和「阶段里不许」
+              // 必须是同一条线 —— 这一句把违禁的段号说出来，别让调用方去数。
+              const stageWhy = (ns) =>
+                ns.length > 0 ? `〔其中 stages 第 ${ns.join('、')} 段〕` : ''
               if (hasBuild && !eff.build) {
                 bad.push('build')
-                reasons.push('build 走 AIPlayer_PushScoreMultiplier（不复制）')
+                reasons.push('build 走 AIPlayer_PushScoreMultiplier（不复制）' + stageWhy(stageParsed.needs.build))
               }
               if (hasAbilities && !eff.ability) {
                 bad.push('abilities')
-                reasons.push('abilities 走 SetAbilityPriorityOverride（不复制）')
+                reasons.push('abilities 走 SetAbilityPriorityOverride（不复制）' + stageWhy(stageParsed.needs.ability))
               }
               if (hasTarget && !eff.target) {
                 bad.push('target（整组：kind/x/z/plan/leash/range 任一项）')
-                reasons.push('target 走 Encounter_Create/_AddSquad/_Stop（不复制）')
+                reasons.push('target 走 Encounter_Create/_AddSquad/_Stop（不复制）' + stageWhy(stageParsed.needs.target))
               }
               if (bad.length > 0) {
                 return {
@@ -3395,6 +3794,9 @@ const MP_CAPS = { build: false, ability: false, target: false }
                       `point|0,0|Defend 打自家 TC，部队原地不动 ⇒ 安全；` +
                       `enemy_army|Attack 打 316 格外的敌军 ⇒ 同一拍掉同步（帧 7225 分叉）。` +
                       `多人局现在只能控 pose + gather（这两个引擎会复制）。` +
+                      `分阶段意图（stages）走的是同一条线：只带 pose / gather 的段可以写，` +
+                      `带 build / abilities / target 的段整条拒收 —— 阶段只是「什么时候应用」，` +
+                      `不改变「哪些动词会被复制」。` +
                       `见 docs/发现-target通道不可用-2026-12-02.md。`,
                   ],
                   warnings: args.dryRun === true
@@ -3930,12 +4332,51 @@ const MP_CAPS = { build: false, ability: false, target: false }
         if (errors.length > 0) {
           return { ok: false, errors, warnings, wrote: [] }
         }
-        if (Object.keys(fields).length === 0) {
-          throw new Error('没有任何意图可写 —— 至少给 pose / gather / targetKind / build 之一')
+        if (Object.keys(fields).length === 0 && stageLines.length === 0) {
+          throw new Error('没有任何意图可写 —— 至少给 pose / gather / targetKind / build / stages 之一')
         }
         // 锚点**不算**「一条意图」：光给 leadSeconds 不该算有内容可写，否则会写出一份只有
         // 锚点的文件，把 AI 的意图整份重置成出厂值。所以并进 fields 的动作放在上面那道检查之后。
-        if (applyAt) fields.apply_at_tick = applyAt.tick
+        //
+        // ⚠️ 带 stages 时不能直接用默认锚点 —— 那是个**地板**，会把早于它的段挡住。
+        //
+        // 模组侧的顺序是「合成在门之前、应用在门之后」（AI_ApplyMultiIntents 约 8308 合成 /
+        // 8382 门控）。所以文件写了未来的 apply_at_tick 时，阶段会照常打 `applied`，
+        // 但值还没进引擎 —— 而 `ai_stage_1_at` 若早于那个锚点，它就白排了。
+        //
+        // 实测 2026-12-03：默认 LEAD 是 +80 simtick（10 秒），任何「10 秒内要生效」的段
+        // 都会被它吃掉，而且日志看起来一切正常（applied 打了、值没到）。
+        //
+        // 处置：把锚点压到「所有段的 at 里的最小值」，且不超过默认锚点。
+        // 这样既保留多人局的确定性锚点，又不会让段被地板挡住。
+        if (applyAt) {
+          let tick = applyAt.tick
+          let flooredBy = null
+          if (stageLines.length > 0) {
+            // 从**生成出来的行**里取 at —— 不用 args.stages，因为那还是未校验的原始输入，
+            // 而 stageLines 已经是 parseStages 通过校验的产物。
+            const ats = []
+            for (const ln of stageLines) {
+              const m = /^ai_stage_\d+_at=(-?\d+)$/.exec(String(ln).trim())
+              if (m) ats.push(Number(m[1]))
+            }
+            if (ats.length > 0) {
+              const earliest = Math.min(...ats)
+              if (earliest < tick) {
+                flooredBy = earliest
+                tick = earliest
+              }
+            }
+          }
+          fields.apply_at_tick = tick
+          if (flooredBy !== null) {
+            warnings.push(
+              `锚点被压到 ${flooredBy}（最早那一段的 at），而不是默认的 ${applyAt.tick} —— ` +
+                `否则早于 ${applyAt.tick} 的段会被 apply_at_tick 这个「地板」挡住：` +
+                `模组的阶段会照常打 applied，但值没进引擎。`,
+            )
+          }
+        }
 
         // ---- 组装文本（键名与顺序和模组 AI_ParsePlayerIntent 逐字对齐）----
         //
@@ -3944,13 +4385,20 @@ const MP_CAPS = { build: false, ability: false, target: false }
         const enable = args.enable === false ? 0 : 1
         const all = Object.assign({ ai_intent_enable: enable }, fields)
         const head = args.reason ? `# [feiyu_intent] ${String(args.reason).replace(/\r?\n/g, ' ')}\n` : ''
+        // ★ stages 的行拼在 body 之后：它们的键名是**动态**的（ai_stage_<n>_*），
+        // 进不了 INTENT_KEY_ORDER 那张定长白名单。模组逐行解析整份文件、不依赖顺序，
+        // 而 ai_stage_1_at 与 ai_stage_1_pose 之间的相对顺序由 parseStages 固定。
         const body = INTENT_KEY_ORDER.filter((k) => all[k] !== undefined)
           .map((k) => `${k}=${all[k]}`)
+          .concat(stageLines)
           .join('\n')
 
         const dryRun = args.dryRun === true
         const wrote = []
         const preservedKeys = [] // 所有玩家合起来：被原样保留的外来键名（去重、保序）
+        // 这次被新时间线**替换掉**的旧 ai_stage_* 行数（所有玩家合起来）。
+        // 0 且 stageLines 非空 = 文件里本来没有时间线，是纯新增。
+        let replacedStageLines = 0
         // `apply_at_tick` 的归属按「这次写不写它」决定（理由见 INTENT_KEY_ORDER 上面的注释）：
         //   · 写了 ⇒ 它在白名单里，文件里同名的那一行被**替换**掉，不会出现两个同名键；
         //   · 没写（拿不到 simtick）⇒ 把它从白名单里去掉，使用者手写的那一行原样保留。
@@ -3958,6 +4406,10 @@ const MP_CAPS = { build: false, ability: false, target: false }
           fields.apply_at_tick === undefined
             ? INTENT_KEY_ORDER.filter((k) => k !== 'apply_at_tick')
             : INTENT_KEY_ORDER
+        // ★ 写时间线时，文件里旧的 ai_stage_* 行必须**被替换**、不是被保留：
+        // 整文件覆盖 + 旧行原样保留 ⇒ 同一个 ai_stage_count 出现两次，模组取哪一个看运气。
+        // 不传 stages 时这个数组是空的 —— 手写的时间线照旧原样保留，老行为一个字不变。
+        const stageKeepPatterns = stageLines.length > 0 ? [/^ai_stage_/] : []
         for (const p of players) {
           const file = path.join(gameDirOf(), `strategy_p${p}.txt`)
           // ---- 先读现有文件：手写的那些键一个都不许丢 ----
@@ -3992,7 +4444,15 @@ const MP_CAPS = { build: false, ability: false, target: false }
               continue // 这个玩家一个字节都不写，继续下一个
             }
           }
-          const kept = preservedIntentLines(existing, { knownKeys: keyKnownForKeep })
+          const kept = preservedIntentLines(existing, {
+            knownKeys: keyKnownForKeep,
+            knownPatterns: stageKeepPatterns,
+          })
+          // 数一下旧文件里有多少行 ai_stage_*（只在这次真的重写时间线时才有意义）：
+          // 不报这个数，调用方就分不清「覆盖掉了别人的时间线」和「这里本来就没有」。
+          if (stageLines.length > 0) {
+            replacedStageLines += (String(existing).match(/^[ \t]*ai_stage_/gm) || []).length
+          }
           const extra = kept.map((x) => x.line)
           const keptKeys = [...new Set(kept.map((x) => x.key).filter(Boolean))]
           const keptComments = kept.filter((x) => x.key === null).length
@@ -4060,10 +4520,43 @@ const MP_CAPS = { build: false, ability: false, target: false }
           // 确定性锚点的推导记录（拿不到 simtick 时这个字段不出现，warning 里会说为什么）。
           // 复盘时要能回答「simtick 那一刻读到多少、往前推了多少」。
           ...(applyAt ? { applyAtTick: applyAt } : {}),
+          // 分阶段意图的展开记录（不传 stages 时这个字段不出现）。
+          // lines 就是写进文件的那几行原文 —— 和模组 scarlog 里的 [AI] STAGE 行逐字对得上。
+          ...(stageLines.length > 0
+            ? {
+                stages: {
+                  count: stageParsed.count,
+                  lines: stageLines,
+                  keysByStage: stageParsed.keysByStage,
+                  // 旧的 ai_stage_* 行被本次时间线替换掉多少（0 = 纯新增）
+                  replacedStageLines,
+                  // 这三族在多人局会被闸门拒；传出来＝本次调用踩到了哪几段
+                  gatedBy: {
+                    build: stageParsed.needs.build,
+                    ability: stageParsed.needs.ability,
+                    target: stageParsed.needs.target,
+                  },
+                },
+              }
+            : {}),
           note:
             noteAnchor +
             '已写入。模组每拍重载一次意图（1 拍 = 5 秒，单人默认；多人 2 拍 = 10 秒），' +
             '所以这次改动最迟约 5~10 秒后生效；想确认是否真的应用，看 scarlog 的 MI APPLIED 行。' +
+            (stageLines.length > 0
+              ? `\n这次还写了 ${stageParsed.count} 段分阶段意图（ai_stage_* 共 ${stageLines.length} 行）。` +
+                `at 是**模拟 tick** 不是秒：引擎 ${SIMTICK_PER_SEC} simtick/秒，400 ≈ 开局后 50 秒，` +
+                `起点是 state.txt 的 simtick。` +
+                `模组按**序号**叠加、后一段赢，到点才应用 —— 到之前文件里只有扁平的 pose/gather 在生效。` +
+                `确认方式：scarlog 里 \`[AI] STAGE pN timeline=N stage(s) registered\` 是注册成功，` +
+                `\`[AI] STAGE pN stage=n at=... applied_at=...\` 是某一段真的触发了（带 EXPIRED 表示已经过时、` +
+                `仍被立即应用）；只有注册行没有触发行 = 时刻还没到（或 at 写进了未来很远）。` +
+                (replacedStageLines > 0
+                  ? `\n⚠️ 文件里原有的 ${replacedStageLines} 行 ai_stage_* 已被本次时间线**替换**` +
+                    `（不是保留）—— 时间线是「这次传什么就有什么」，和扁平键同一条规矩。` +
+                    `不想动它就别传 stages。`
+                  : '')
+              : '') +
             (preservedKeys.length
               ? `\n文件里**不属于本工具白名单**的键已原样保留（见 preserved）：${preservedKeys.join(', ')}。` +
                 `手写的时间线 / 节拍键不受影响。` +

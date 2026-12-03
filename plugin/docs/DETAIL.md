@@ -345,6 +345,7 @@ tick= / simtick= / simtick_api=
 civ=<文明>  map=<地图名 或 ?>
 slots=<接管栏位，tick<5 时是 pending>
 pN <rel> <civ> age= F W G S vill= mil= bld= hp= pop=cur/cap dVill= dMil= dHp=
+   bldg barracks=1 house=3 ...    ← 按类型的建筑明细（单人版 v48 起）
    comp=... sampledAt=N lag=N
    units=...                       ← 兵种明细（带 hp / 移速）
    king=... / king=GONE

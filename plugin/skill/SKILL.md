@@ -11,6 +11,35 @@ whenToUse: The user asks DeepSeek to play, co-op with, or command an Age of Empi
 
 **核心分工：大脑决定「要什么」，小脑（游戏内置 AI + 引擎）决定「怎么做」。**
 
+> ## 🔑 查引擎 API 的第一站：官方文档就在游戏目录里
+>
+> ```
+> <游戏根目录>\scardocs\api\Essence_ScarFunctions.api      301 KB / 2033 行
+> <游戏根目录>\scardocs\api\Essence_Constants.api           常量与枚举
+> <游戏根目录>\scardocs\html\enum_list.htm                  枚举**下标**（targetFilterFlags 就靠它）
+> <游戏根目录>\scardocs\html\function_list.htm              带分类的全函数列表
+> ```
+>
+> **2026-12-03 才发现它** —— 在那之前我们花了两周用「试参数形状」反推十几个函数，
+> 而答案一直躺在那儿。**以后写任何探针之前，先来这里查。**
+>
+> （**更正**：`eng_061` 早在 2026-11-28 就记下了「先看这里，不要靠猜」。真相不是「没发现」，
+> 是「**知识库写了、被无视了 5 天**」。所以这条才被升成五星并挪到最上面。）
+>
+> 一行一个函数，格式固定：
+> ```
+> AIPlayer_UpdateGathering( PlayerID pPlayer ) RETURNS:  =>Updates what the skirmish AI is wanting to gather
+> ```
+>
+> **⚠️ 但文档的「参数类型」不可信**（`PlayerID` / `AIPlayer` / `Real` 混用，
+> `SetGathererDistributionOverride` 文档写 `Real` 实际收表）。
+> **「参数个数」通常准。类型用这条钥匙拿** —— 故意塞一个错的类型，让引擎念出来：
+> ```
+> Invalid parameter 3 (type expected=Position, received=number)
+> ```
+>
+> **完整用法、已核实的值、最值得挖的三块 → 见仓库 `docs\官方API怎么查.md`。**
+
 > 完整设计文档：`ARCHITECTURE.md`
 > 引擎知识库：`aoe4-ai-kit\knowledge\experience.json`
 > 本 skill 只讲「怎么开工」，具体 API 坑位去查上面两个。
@@ -696,6 +725,7 @@ tick= / simtick= / simtick_api=
 civ=<文明>  map=<地图名或 ?>
 slots=<接管栏位>            ← 插件据此判断单面还是双面
 pN <rel> <civ> age= F W G S vill= mil= bld= hp= pop=cur/cap dVill= dMil= dHp=
+   bldg barracks=1 house=3 ...  ← ★ 按类型的建筑明细（单人版 v48 起）
    comp=... sampledAt=N lag=N
    units=...                 ← 兵种明细（带 hp/移速）
    king=... / king=GONE
@@ -707,6 +737,18 @@ enemyKing=pN at=x,z distToOurTC=n   （或 not-visible）
 alerts= / selfcheck= / matchOver= / intent= / aip= / control=
 ```
 
+- **`bldg`**（单人版 v48 起）按类型的建筑明细，**紧跟玩家行**，如
+  `bldg barracks=1 archery_range=2 house=3 tc=1`。
+  **它是「这个玩家为什么不出兵」这个问题的分水岭** —— 两种解释给出**相反**的处置：
+
+  | 看到 | 结论 | 该做什么 |
+  |---|---|---|
+  | 有 `house`、**没有** `barracks/archery_range/stable` | 建造预算被别的类别挤走了 | 推 `build.production`（`feiyu_intent({buildPhase:'army'})`） |
+  | **有** `barracks`、但木/金见底 | 资源饿住，建筑白造了 | 改配比救木/金，**别加建造倍数**（会雪上加霜） |
+
+  没有这行时只能看 `bld=19` 猜。**多人版模组不写这行**（`buildingDetail` 是 `null`）——
+  那是设计，不是缺陷。
+  **恒等式**：`Σ(bldg 各项) == 该玩家的 bld=`，对不上就是观测层出问题了。
 - **`selfcheck`** `ok` 或 `CONFLICT <code>,...`。**看到 CONFLICT 就别信周围的字段** ——
   说明模组自己发现「记下来的事实」和「对外输出的字段」对不上，去 scarlog 查原始事实。
   已知 code：`matchover-stale` / `gameover-no-result` / `intent-never-applied` /

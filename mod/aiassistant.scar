@@ -1702,7 +1702,7 @@ AI_UNIT_HP = {
 -- Lineage: 21 and below = the merged build (one mod, two sets of semantics).
 --          22 = single-player fork  /  23 = multiplayer fork (this one).
 -- Check the other build before publishing.
-AI_MOD_VERSION = "46"
+AI_MOD_VERSION = "47"
 
 function AI_UnitHP(bpName)
 	if bpName == nil or AI_UNIT_HP == nil then return 0 end
@@ -9805,12 +9805,28 @@ function AI_WriteWake(status)
 					if h ~= nil then
 						lines[#lines + 1] = "aip=ok"
 					else
+						-- ★ 2026-12-03: 这里原来分两支，而其中一支是假的：
+						--
+						--   if mpw and authw then
+						--     aip=NOT-LOCAL (... - intent IS broadcast to it)
+						--   else
+						--     aip=NOT-LOCAL (... - no peer can receive the intent)
+						--
+						-- 「我是广播权威，意图会广播过去」是 2026-11-30 的设计，
+						-- 而它不成立：GE_BroadcastMessage 从不对模组派发
+						-- （六事件对照实测：BuildItemStart=1 / DamageReceived=5 / BroadcastMessage=0），
+						-- netAppliedEver 每一局都是 0。
+						--
+						-- 而当我们当房主、AI 又在别的机器上时，落的恰恰就是 mpw and authw 这一支 ——
+						-- 所以唤醒提示、state.txt、玩家眼睛里都是「会广播」。
+						-- 代价已经量过：2026-12-03 一个指挥官照着它去指挥对端托管的 AI，
+						-- 认真分析了对面经济、写了 4 次意图，一个字节都没到达。
+						--
+						-- 所以合成一句：你拿不到它，就是拿不到。
 						local mpw = false
 						pcall(function() mpw = AI_IsMultiplayer() end)
-						local authw = false
-						pcall(function() authw = AI_IsBroadcastAuthority() end)
-						if mpw and authw then
-							lines[#lines + 1] = "aip=NOT-LOCAL (simulated on another machine - intent IS broadcast to it)"
+						if mpw then
+							lines[#lines + 1] = "aip=NOT-LOCAL (simulated on another machine - this machine cannot command it)"
 						else
 							lines[#lines + 1] = "aip=NOT-LOCAL (simulated on another machine - no peer can receive the intent)"
 						end
@@ -10493,15 +10509,23 @@ end
 	elseif hostOk then
 		lines[#lines + 1] = "aip=ok (AI is hosted here - intent CAN be applied)"
 	else
-		-- NOT-LOCAL is NOT a dead end any more: the broadcast-anyway path
-		-- (see AI_ApplyMultiIntents) forwards the intent to the machine that
-		-- simulates this AI. Saying "CANNOT be applied" here was the single most
-		-- misleading line in this file -- it made the plugin refuse perfectly
-		-- workable multiplayer missions.
-		if mpNow and auth then
-			lines[#lines + 1] = "aip=NOT-LOCAL (simulated on another machine - intent IS broadcast to the peer that simulates it)"
-		elseif mpNow then
-			lines[#lines + 1] = "aip=NOT-LOCAL (simulated on another machine, and this machine is NOT the broadcast authority - intent CANNOT be sent)"
+		-- ★ 2026-12-03 撤回：这里原来写着
+		--
+		--   'NOT-LOCAL is NOT a dead end any more: the broadcast-anyway path
+		--    forwards the intent to the machine that simulates this AI'
+		--
+		-- 并因此输出 'intent IS broadcast to the peer that simulates it'。那是假的。
+		--
+		-- GE_BroadcastMessage 从不对模组派发。六事件对照实测（v31）：
+		--   GE_BuildItemStart=1   GE_DamageReceived=5   GE_BroadcastMessage=0
+		-- netAppliedEver 每一局都是 0；NET event arrived 也是 0（连自己发的都回不来）。
+		--
+		-- 代价已经量过：2026-12-03 压测里一个指挥官看到这行，去指挥另一台
+		-- 机器托管的 AI，认真分析了对面经济、写了 4 次意图，一个字节都没到达。
+		--
+		-- 所以三支合成一句：你拿不到它，就是拿不到。能不能发都不重要了。
+		if mpNow then
+			lines[#lines + 1] = "aip=NOT-LOCAL (simulated on another machine - this machine cannot command it; cross-machine broadcast never reaches mods)"
 		else
 			lines[#lines + 1] = "aip=NOT-LOCAL (simulated on another machine, but this is single-player - nothing can receive the intent)"
 		end

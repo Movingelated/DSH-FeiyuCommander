@@ -4649,21 +4649,51 @@ const MP_CAPS = { build: false, ability: false, target: false }
           const sc = ctx.get('sessionController')
           if (!sc?.prompt) return
 
+          // ★ 2026-12-03: 唤醒提示也要分单机 / 多人。
+          //
+          // 之前这段是写死的，而且带着一句已经撤回的假声明：
+          //   'canCommand=true → 照常指挥（哪怕 aiHostedLocally=false，
+          //    那是多人下靠引擎广播指挥，正常）'
+          // 广播是死的（GE_BroadcastMessage 从不对模组派发），
+          // 而新会话被唤醒时读到这句会直接去指挥一个它碰不到的 AI。
+          //
+          // feiyu_wake.txt 里没有 sync= 行，所以要另读一次 state.txt。
+          let wakeMode = 'unknown'
+          try {
+            const st0 = parseState(await readFile(path.join(gameDirOf(), 'state.txt'), 'utf8'))
+            if (st0.multiplayer === true) wakeMode = 'multiplayer'
+            else if (st0.multiplayer === false && st0.complete === true) wakeMode = 'single'
+          } catch {
+            /* 读不到就按 unknown 处理：下面的文案会两条都写清 */
+          }
+
           const text =
             '【大肥鱼 · 对局开始｜自动唤醒】\n' +
             body.trim() +
+            '\n\n【本局模式】' +
+            (wakeMode === 'multiplayer'
+              ? '多人局。本机只能指挥【本机托管】的那个 AI。'
+              : wakeMode === 'single'
+                ? '单人局。没有对端，全部动词可用。'
+                : '读不出是单机还是多人（state.txt 没读全）—— 下面两种情况都写了，自己对。') +
             '\n\n【你要做的】\n' +
             '① 调 feiyu_status 读实时战况。重点看 commandSlots / commandPlayers：\n' +
             '   那是大厅里设为「接管」的栏位，也就是**本局归你指挥的全部 AI**。\n' +
-            '   ⚠️ 如果它有两个以上，说明双方 AI 都由你指挥（自己打自己），**每一个都要接管**，\n' +
-            '   不要因为某个标着 enemy 就忽略它——那是你的另一只手。\n' +
+            '   ⚠️ 但本机只能指挥【本机托管】的那一个 —— \n' +
+            '   其它栏位即使被设为接管，若它由另一台机器托管，你也碰不到它。\n' +
+            '   以日志里的 MI skip pN (no AIPlayer handle) 为准：那一行说的就是「这个我碰不到」。\n' +
             '② 用 write 工具写 feiyu_ack.txt 完成握手（内容：ack=1 与你的会话 id）。\n' +
-            '③ 调 feiyu_mission，players 传**全部**受控 AI 的引擎编号，例如 players:[1,2]。\n' +
-            '   它会为这些槽位写意图文件，并自动把其它槽位置为禁用（避免上一局的残留继续生效）。\n' +
-            '\n【背景】这是《帝国时代 IV》的 AI 指挥系统。你只写意图文件，游戏侧模组负责执行。\n' +
-            'aip= 与 sync= 两行合起来说明本机能不能指挥。最省事的判据是 feiyu_status 的 canCommand 字段：\n' +
-            '  canCommand=true  → 照常指挥（哪怕 aiHostedLocally=false，那是多人下靠引擎广播指挥，正常）\n' +
-            '  canCommand=false → 别写任何文件，直接说明原因（n/a=大厅没设接管；单机+NOT-LOCAL=真无解）'
+            '③ 调 feiyu_mission，players 只传**本机真正能指挥的**引擎编号。\n' +
+            '   判据：feiyu_status 的 canCommand 必须为 true。\n' +
+            '   它会为这些槽位写意图文件，并把其它槽位置为禁用。\n' +
+            '\n【背景】这是《帝国时代 IV》的 AI 指挥系统。\n' +
+            '判据只有一个：feiyu_status 的 canCommand。\n' +
+            '  canCommand=true  → 照常指挥\n' +
+            '  canCommand=false → 别写任何文件，直接说明原因\n' +
+            '   （n/a = 大厅没设接管；NOT-LOCAL = 这个 AI 在别的机器上，\n' +
+            '    而跨机指挥的通道已经证实不通——不要尝试广播）\n' +
+            '⚠️ 以前这里写过「aiHostedLocally=false 也能靠广播指挥」——\n' +
+            '   那是假的，GE_BroadcastMessage 从不对模组派发。已撤回。'
           const ctrl = new AbortController()
           for (const sid of wt.list) {
             try {

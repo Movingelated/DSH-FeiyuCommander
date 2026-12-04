@@ -1702,7 +1702,7 @@ AI_UNIT_HP = {
 -- Lineage: 21 and below = the merged build (one mod, two sets of semantics).
 --          22 = single-player fork  /  23 = multiplayer fork (this one).
 -- Check the other build before publishing.
-AI_MOD_VERSION = "47"
+AI_MOD_VERSION = "48"
 
 function AI_UnitHP(bpName)
 	if bpName == nil or AI_UNIT_HP == nil then return 0 end
@@ -9775,6 +9775,14 @@ function AI_WriteWake(status)
 		local lines = {}
 		lines[#lines + 1] = "status=" .. tostring(status)
 		lines[#lines + 1] = "tick=" .. tostring(_local.tick)
+		-- modline= / modver= 也写进唤醒文件。
+		--
+		-- 唤醒提示是 DSH 侧第一眼看到的东西，而它以前只有
+		-- status/tick/civ/players/slots/aip —— 没有版本号。于是「对端是不是同一条
+		-- 产线、同一版」这个问题在开局时无从判断，只能等 state.txt 被写出来。
+		-- 而版本不一致的代价是锁步分叉。
+		lines[#lines + 1] = "modline=mp"
+		lines[#lines + 1] = "modver=" .. tostring(AI_MOD_VERSION)
 		-- Simulation tick. MUST be identical on every machine in the same match;
 		-- it is the only safe clock to gate intent application on. Errors are
 		-- written into state.txt instead of being swallowed, so a missing api
@@ -9995,6 +10003,18 @@ function AI_StateText()
 	-- mutates what the AI reads -- WILL desync a lockstep match if only one
 	-- machine has them.
 	lines[#lines + 1] = "modver=" .. AI_MOD_VERSION
+	-- modline= —— 这份代码属于哪条产线。
+	--
+	-- 2026-12-04 起两条线共用一套插件，版本号分段（多人版 1~999、单人版 1000 起），
+	-- 但「号码落在哪一段」只是约定；事实由这一行给出。插件读 out.raw.modline，
+	-- 缺了就退回按号码猜（modlineGuess）。
+	--
+	-- 为什么值得单独一行：版本号撞了会假绿灯 —— 两端报一致、然后照掉不误。
+	-- 而版本号本身还有第二个用途（载荷格式），所以不能让它兼职表达「我哪条线」。
+	--
+	-- ⚠️ 单人版那边是用构建期替换 AI_PROFILE 得到 "solo"/"mp"；我们是独立工程，
+	--    直接写死 "mp"，不需要那套替换机制。
+	lines[#lines + 1] = "modline=mp"
 	-- slots= MUST appear here as well as in feiyu_wake.txt. The plugin derives
 	-- commandSlots / isMirrorMatch / commandPlayers from THIS file, so while the
 	-- line only existed in the wake file commandSlots was always empty and a

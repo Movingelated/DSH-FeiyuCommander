@@ -3757,8 +3757,8 @@ export function apply(ctx, config) {
           type: 'object',
           description:
             '**直接指挥引擎**，绕开内置 AI 的评分函数（比 build 倍数硬一层）。' +
-            '形状：一个对象，两个字段 —— action 固定是 train，arg 是 squad 蓝图短名。' +
-            '例：{action: train, arg: unit_workshop_ram_3_eng}。' +
+            '形状：一个对象，两个字段 —— action 是 train 或 build，arg 是对应的蓝图短名。' +
+            '例：train:<squad 蓝图> 排一个兵；build:<entity 蓝图> 让村民去盖一座建筑（v1007 新增）。' +
             '模组侧走 BP_GetSquadBlueprint + EGroup_Create/EGroup_Add + ' +
             'LocalCommand_EntityBuildSquad：在【我们自己那座】蓝图名含 siege 的建筑上排一个训练单。' +
             '蓝图名从 plugin/knowledge/units-mp.json 的 key、或 aoe4_units_producers.csv 的 ' +

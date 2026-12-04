@@ -5,7 +5,7 @@
                   "audience":  "主会话（教官）专用。参谋不要读这个。",
                   "note":  "引擎机制、API 签名、坑位。每一局结束后若有新的引擎级发现就追加。",
                   "split_from":  "experience.json（原合并库，2026-11-28 拆分）",
-                  "count":  220
+                  "count":  221
               },
     "engine_lessons":  [
                            {
@@ -1541,6 +1541,13 @@
                                "lesson":  "★★★★【apply_at_tick 是整份意图的「地板」，会把早于它的阶段挡住】模组侧顺序是「阶段合成在门之前、应用在门之后」⇒ 文件写了未来的 apply_at_tick 时，`ai_stage_N_at` 早于它的那些段会照常打 `applied`，但值不进引擎。2026-12-04 实测：默认锚点是 simtick+80（10 秒），任何「10 秒内要生效」的段都会被吃掉，而且日志看起来一切正常。**两条处置**：① 传 stages 时插件已自动把锚点压到最早一段（实测 680→640）；② 但**不传 stages、文件里保留着段**时，那个自动压逻辑看不到它们（它跑在读文件之前）—— v1002 起改为发一条明确 warning。**判据**：写不带 stages 的意图后看 warnings 里有没有「会被这个地板挡住」。",
                                "evidence":  "2026-12-04 实测：stages at=640/720、默认锚点 680，压到 640 后两段都准点 applied_at=640/720 且同拍 MI APPLIED poseOk=true；另用合成现场验证了保留段的 warning 会触发",
                                "source":  "2026-12-04 单人版 A 组实测 + 插件自测",
+                               "confidence":  "high"
+                           },
+                           {
+                               "id":  "eng_221",
+                               "lesson":  "★★★★【攻城工坊是三本建筑 —— 二本里「逼造投石车」这个实验结构上不可能】2026-12-04 我按「Ram 是二本兵」设计了两局 A8 实验（`build:{siege_weapon:1.8}`），两局 AI 都从没造出攻城工坊，我最初归因为「AI 破产」。**这个归因是错的**：攻城器械工坊要**三本（Castle Age）**才解锁，而那两局 AI 6.5 分钟就停在二本 ⇒ 无论推多少倍都不可能造工坊。实测数据佐证：CSV 里 Ram 的 `age=2` 指的是**兵种本身**的层级，但它的生产建筑 `building_unit_siege_control_*` / `building_unit_siege_workshop_*` 要三本。⚠️ 唯一的「步兵造 Ram」例外是阿尤布斯的 Sultan Tower（`unit_ram_tower_3_abb_ha_01`，11 种兵各 1 行），那是文明特有机制，不是通用的野战建造。**教训**：设计「逼 AI 造 X」的实验前，先确认**生产 X 的建筑**在哪本，而不是 X 本身在哪本。判据链：units 的 age ≠ 建筑的 age ≠ 建筑能否建造。",
+                               "evidence":  "CSV（aoe4_units_producers.csv）里 ram 类 42 行：24 行 producer=siege-workshop，其余是地标/文明特有建筑或阿尤布斯的 Sultan Tower；两局实测 AI 全程停在 age=2，从未出现 siege_workshop",
+                               "source":  "2026-12-04 用户纠正 + CSV 复核",
                                "confidence":  "high"
                            }
                        ]

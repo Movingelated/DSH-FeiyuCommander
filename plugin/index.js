@@ -1830,6 +1830,7 @@ export const INTENT_KEY_ORDER = [
   'ai_build_siege_weapon', 'ai_build_ability', 'ai_build_depletable_resource',
   'ai_build_infinite_resource',
   'ai_ability',
+  'ai_command',
   'ai_target_kind', 'ai_target_x', 'ai_target_z',
   'ai_target_plan', 'ai_target_leash', 'ai_target_range',
 ]
@@ -3752,6 +3753,21 @@ export function apply(ctx, config) {
             '⚠️ **多人局直接拒绝**（与 build 同一类：本地评分/权限表，对端拿不到句柄）。',
           additionalProperties: { type: 'number' },
         },
+        command: {
+          type: 'object',
+          description:
+            '**直接指挥引擎**，绕开内置 AI 的评分函数（比 build 倍数硬一层）。' +
+            '形状：一个对象，两个字段 —— action 固定是 train，arg 是 squad 蓝图短名。' +
+            '例：{action: train, arg: unit_workshop_ram_3_eng}。' +
+            '模组侧走 BP_GetSquadBlueprint + EGroup_Create/EGroup_Add + ' +
+            'LocalCommand_EntityBuildSquad：在【我们自己那座】蓝图名含 siege 的建筑上排一个训练单。' +
+            '蓝图名从 plugin/knowledge/units-mp.json 的 key、或 aoe4_units_producers.csv 的 ' +
+            'squad_blueprint_name 查（同一栋建筑各文明叫法不同：building_unit_siege_control_eng / ' +
+            'building_unit_siege_jpn / building_unit_siege_workshop_lan —— 所以名字由调用方给全）。' +
+            '建筑还没造出来时模组每拍重试，打 CMD ... no siege building owned yet。' +
+            '⚠️ **多人局直接拒绝**（与 build 同一类：LocalCommand_* 是本地引擎写操作，对端复制不了）。',
+          additionalProperties: true,
+        },
         buildPhase: {
           type: 'string',
           description:
@@ -3896,7 +3912,13 @@ export function apply(ctx, config) {
 //   'multiplayer' | 'single' | null（从未读到过）
 const LAST_KNOWN_MODE = { value: null }
 
-const MP_CAPS = { build: false, ability: false, target: false }
+const MP_CAPS = { build: false, ability: false, target: false, command: false }
+
+// ★ 2026-12-04: 第四条「只有托管该 AI 的机器能执行」的动词 —— 直接排单。
+//
+// 模组侧走 LocalCommand_EntityBuildSquad（+ EGroup_Create/Add），那是对**本地引擎**
+// 写一个训练队列，对端复制不了 ⇒ 多人局必分叉，与 build / ability / target 同一类。
+// 模组自己也在 AI_ApplyCommandIntent 的第一句挡了多人局（双保险）。
 
           const hasBuild =
             (args.build !== undefined && args.build !== null &&
@@ -3921,7 +3943,13 @@ const MP_CAPS = { build: false, ability: false, target: false }
             args.targetLeash !== undefined || args.targetRange !== undefined ||
             stageParsed.needs.target.length > 0
 
-          if (hasBuild || hasAbilities || hasTarget) {
+          const hasCommand =
+  (args.command !== undefined && args.command !== null &&
+    typeof args.command === 'object' &&
+    Object.keys(args.command).length > 0) ||
+  (Array.isArray(stageParsed.needs.command) && stageParsed.needs.command.length > 0)
+
+if (hasBuild || hasAbilities || hasTarget || hasCommand) {
             let mpKnown = false
             let isMultiplayer = false
             let mpWhy = ''
@@ -4004,6 +4032,13 @@ const MP_CAPS = { build: false, ability: false, target: false }
               if (hasAbilities && !eff.ability) {
                 bad.push('abilities')
                 reasons.push('abilities 走 SetAbilityPriorityOverride（不复制）' + stageWhy(stageParsed.needs.ability))
+              }
+              if (hasCommand && !eff.command) {
+                bad.push('command（整组：直接排单 train:<squad>）')
+                reasons.push(
+                  'command 走 LocalCommand_EntityBuildSquad（本地引擎写一个训练队列，不复制）' +
+                    stageWhy(stageParsed.needs.command || []),
+                )
               }
               if (hasTarget && !eff.target) {
                 bad.push('target（整组：kind/x/z/plan/leash/range 任一项）')
@@ -4499,7 +4534,16 @@ const MP_CAPS = { build: false, ability: false, target: false }
             }
             pairs.push(`${nm}:${pr}`)
           }
+
           if (pairs.length) fields.ai_ability = pairs.join(',')
+        }
+        // ai_command=<action>:<arg> —— 直接排单，绕开 AI 的评分函数。
+        // 与 build/ability/target 同一道多人闸门；模组里也有第二道。
+        // ⚠️ 必须在这一层（不在 abilities 的块里）：command 与 abilities 是两个独立参数。
+        if (args.command !== undefined && args.command !== null && typeof args.command === "object") {
+          const _cAct = String(args.command.action ?? "").trim()
+          const _cArg = String(args.command.arg ?? "").trim()
+          if (_cAct !== "" && _cArg !== "") fields.ai_command = `${_cAct}:${_cArg}`
         }
 
         // ---- 确定性应用时刻（apply_at_tick）：这条意图在**哪个 simtick** 生效 ----

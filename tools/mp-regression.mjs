@@ -82,6 +82,12 @@ const CASES = [
     args: { targetKind: 'point', targetX: -100, targetZ: 150, targetPlan: 'Attack' },
     expect: 'allow',
   },
+  {
+    name: '单机 · command（直接排单，v1002 新增）',
+    mode: 'solo',
+    args: { command: { action: 'train', arg: 'unit_workshop_ram_3_eng' } },
+    expect: 'allow',
+  },
 
   // ---- 多人：只留 pose + gather ----
   { name: '多人 · pose + gather', mode: 'mp', args: { pose: 'economy', gather: GATHER }, expect: 'allow' },
@@ -89,6 +95,12 @@ const CASES = [
   { name: '多人 · buildPhase', mode: 'mp', args: { buildPhase: 'army' }, expect: 'deny' },
   { name: '多人 · abilities', mode: 'mp', args: { abilities: { monk_conversion: -1 } }, expect: 'deny' },
   { name: '多人 · target', mode: 'mp', args: { targetKind: 'point', targetX: -100, targetZ: 150 }, expect: 'deny' },
+  {
+    name: '多人 · command（LocalCommand，必拒）',
+    mode: 'mp',
+    args: { command: { action: 'train', arg: 'unit_workshop_ram_3_eng' } },
+    expect: 'deny',
+  },
 ]
 
 // ------------------------------------------------------------------ 运行

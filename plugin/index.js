@@ -4676,6 +4676,34 @@ const MP_CAPS = { build: false, ability: false, target: false }
             knownKeys: keyKnownForKeep,
             knownPatterns: stageKeepPatterns,
           })
+          // ★ 2026-12-04: 保留的段如果早于 apply_at_tick，会被这个「地板」挡住 ——
+          // 而上面那个自动压锚点的逻辑**看不到它们**：它跑在读这个文件之前，
+          // 只看 args.stages 生成的 stageLines。
+          //
+          // 实测 2026-12-04 单人局：写 build 时文件里还留着 at=640/720 的两段，
+          // 而新的锚点是 1160 ⇒ 两段都在地板之下。这一次无害（它们早已发射完），
+          // 但**如果保留的是未来的段，那个段就永远不会进引擎，而日志照样打 applied**。
+          //
+          // 不自动改（那要按玩家分别重算 body 和锚点，容易改错），但必须说出来。
+          if (stageLines.length === 0 && fields.apply_at_tick !== undefined) {
+            const keptAts = []
+            for (const x of kept) {
+              const m = /^[ \t]*ai_stage_\d+_at=(-?\d+)\s*$/.exec(String(x.line))
+              if (m) keptAts.push(Number(m[1]))
+            }
+            if (keptAts.length > 0) {
+              const earliest = Math.min(...keptAts)
+              if (earliest < Number(fields.apply_at_tick)) {
+                warnings.push(
+                  `strategy_p${p}.txt 里保留了 ${keptAts.length} 段分阶段意图，最早一段 at=${earliest}，` +
+                    `而这次写的 apply_at_tick=${fields.apply_at_tick} 比它晚 —— ` +
+                    `**那一段会被这个「地板」挡住**（模组的阶段会照常打 applied，但值不进引擎）。` +
+                    `这次如果是有意不动时间线、且那些段早已发射完，可以忽略；` +
+                    `要改时间线就把它一起放进 stages 参数，让工具统一算锚点。`,
+                )
+              }
+            }
+          }
           // 数一下旧文件里有多少行 ai_stage_*（只在这次真的重写时间线时才有意义）：
           // 不报这个数，调用方就分不清「覆盖掉了别人的时间线」和「这里本来就没有」。
           if (stageLines.length > 0) {

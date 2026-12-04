@@ -46,6 +46,84 @@ whenToUse: The user asks DeepSeek to play, co-op with, or command an Age of Empi
 
 ---
 
+> ## 🔑 查单位数值的第一站：aoe4world 的开放数据
+>
+> **https://data.aoe4world.com/**
+>
+> 从游戏文件解析出来的**全部单位 / 建筑 / 科技**，JSON 格式，开放使用（不得商用）。
+> 每条都带 `hp` / `costs` / `weapons`（**含火把伤害**）/ `armor` / `classes` / `age`。
+>
+> **⇒ 关键是 `attribName` 与 `state.txt` 里 `comp=` 的蓝图名【完全一致】**，可以直接 JOIN：
+>
+> ```
+> unit_earlsguard_4_lan  →  hp 180、造价 110、火把 10 dmg / 2.125s
+> unit_siege_culverin_4_lan → hp 200、造价 875、siege 40 dmg / 3.625s
+> unit_yeoman_4_lan      →  hp 95、造价 95、**没有火把**（对建筑伤害 0）
+> ```
+>
+> ### 常用端点（2026-12-04 验证可用）
+>
+> ```
+> https://data.aoe4world.com/units/all-unified.json        全部单位（244 条目，含 variations）
+> https://data.aoe4world.com/buildings/all-unified.json    全部建筑（188 条目）
+> https://data.aoe4world.com/units/<civ>/<id>.json         单条，civ 是【代号】不是全名
+> ```
+>
+> **⚠️ 文明代号：**`en` 英格兰 / `ch` 中国 / `ja` 日本 / `fr` 法兰西 / `hl` **兰开斯特** /
+> `kt` **圣殿骑士团** / `sco` 苏格兰 / `vik` 维京 …
+> **⇒ 用全名（`lancaster`）会 404。**
+
+> ### ★★ 它解决的那个坑：兵多却拆不完
+>
+> **拆建筑只有两条路，而它们的效率差了 15 倍：**
+>
+> | 武器 | 伤害 / 攻速 | **对建筑 DPS** | 谁有 | 造价 |
+> |---|---|---|---|---|
+> | **火把 Torch** | 10 / 2.125s | **4.7** | **所有近战** | 枪兵 80 / 骑士 240 |
+> | **投石车 Ram** | 200 / 5.125s | **39.0** | 攻城工坊 | **200** |
+> | Culverin | 40 / 3.625s | **11.0** | 攻城工坊 | 875 |
+> | **弓 / 弩** | — | **0** | 远程兵 | — |
+>
+> **🚨 三条硬结论：**
+>
+> ```
+> ① 弓兵对建筑伤害是 0 —— comp 里弓兵占多数时，你的「兵力优势」不能拆楼
+> ② 所有近战火把都是 10 dmg / 2.125s ⇒ 一个 80 食的枪兵
+>    和一个 240 金的骑士，拆楼速度完全一样
+> ③ 投石车是枪兵的 3.3 倍、是 Culverin 的 15 倍（按每点资源算）
+> ```
+>
+> **⇒ 而 AI 默认会造 Culverin 而不是 Ram** —— 它按「战斗力」评分，不按「拆除效率」。
+> **⇒ 这就是「兵力碾压却收官无穷」的根因。**
+>
+> ### 现在 `feiyu_status` 直接给这些数
+>
+> ```
+> players[].composition[].demolitionDps   ← 每个兵种对建筑的 DPS（0 = 拆不了）
+> players[].demolition = {
+>   dps, torchDps, siegeDps,
+>   torchUnits,      // 有火把的兵
+>   siegeUnits,      // 有攻城武器的兵
+>   noTorchUnits,    // ★ 一个建筑都拆不了的兵
+>   perTick,         // 1 拍（5 秒）能造成的拆除伤害
+>   unitCost, knownHp, unknownUnits, source
+> }
+> demolitionOutlook = {
+>   ticksToFinish,        // ★ 还要多少拍拆完（按均 1000 血/栋估）
+>   enemyBuildings, enemyBuildingsHpEstimate,
+>   deadWeight,           // 拆不了楼的兵数
+>   hpEstimateNote, source
+> }
+> ```
+>
+> **⇒ 判据：`ticksToFinish > 100` ⇒ 别干等，换打法（造投石车 / 等对面出局）。
+> `deadWeight` 占一半以上 ⇒ 编成偏远程，收官会拖。**
+>
+> 本地索引：`plugin\knowledge\units-mp.json`（1107 单位 + 188 建筑，160 KB）
+> 重建：`node tools\build-unit-index.mjs --refresh`
+
+---
+
 ## 一、你自己的角色：教官，不是指挥官
 
 **主会话（你）每局只做两件事：**

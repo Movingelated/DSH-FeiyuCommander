@@ -21,11 +21,59 @@ import { execFileSync } from 'node:child_process'
 // 目录，于是 state.txt / strategy_pN.txt / orders_pN.txt / 战报 / 战法库全部落错
 // 地方，而现象是「工具能调、返回空」，不报错。
 // 这是 execFileSync 那次的孪生兄弟，就隔壁两行。
-import { existsSync as fsExistsSync, readdirSync as fsReaddirSync } from 'node:fs'
+// readFileSync：单位数值表在 parseState 里用（parseState 是同步的，不能 await）。
+// 见下方 UNIT_DATA_URL 那段。
+import { existsSync as fsExistsSync, readdirSync as fsReaddirSync, readFileSync as fsReadFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 
 /** 本文件所在目录。不能用 import.meta.url 的 pathname —— 中文目录会被 URL 编码成 %E6%9D%82… */
 const HERE = path.dirname(fileURLToPath(import.meta.url))
+
+// =====================================================================
+// 单位数值表 —— 数据源 https://data.aoe4world.com/
+// =====================================================================
+//
+// 那份数据从游戏文件解析出来，JSON 格式，覆盖全部单位 / 建筑 / 科技：
+//   · 单位的 hp / 造价 / 武器（含火把伤害）/ 护甲 / classes
+//   · 每条的 `attribName` 与 state.txt 里 `comp=` 的蓝图名【完全一致】，
+//     可以直接 JOIN。例：unit_earlsguard_4_lan → pbgid 5000081、hp 180、造价 110。
+//
+// 常用端点（2026-12-04 验证可用）：
+//   https://data.aoe4world.com/units/all-unified.json
+//   https://data.aoe4world.com/buildings/all-unified.json
+//   https://data.aoe4world.com/units/<civ>/<id>.json      ← civ 代号不是文明全名
+//
+// 本插件只读【本地索引】knowledge/units-mp.json（1107 个单位，147 KB），
+// 不联网、不重新分发原始数据。索引由 tools/build-unit-index.mjs 从上游生成。
+//
+// 为什么值得引进来 —— comp= 原本只是一串「蓝图名:数量」，指挥官看不出：
+//   ① 这个兵多少血、多少资源（判断「该不该继续造」）
+//   ② 它能不能拆建筑 —— **弓兵的火把伤害是 0**，而所有近战都是 10 dmg / 2.125s。
+//      这是「兵力碾压却拆不完」的根因（2026-12-03 三局真机联机的实测）。
+//
+// ⚠️ 许可：数据开放使用但不得商用（Microsoft Game Content Usage Rules）。
+//    本项目只做离线读取 + 本地索引。
+const UNIT_DATA_URL = 'https://data.aoe4world.com/'
+const UNIT_INDEX_PATH = path.join(HERE, 'knowledge', 'units-mp.json')
+
+// 火把（拆建筑）的固定参数来自数据：所有近战都是 10 dmg / 2.125s ≈ 4.7 DPS。
+// 攻城器走 siege 类武器，数值各不相同，所以逐条从索引读。
+const TORCH_DPS_FALLBACK = 10 / 2.125
+
+let __unitIndex = null
+let __unitIndexLoaded = false
+/** 同步加载单位索引。没有文件就返回 null —— 调用方退回旧行为，不报错。 */
+function getUnitIndex() {
+  if (__unitIndexLoaded) return __unitIndex
+  __unitIndexLoaded = true
+  try {
+    __unitIndex = JSON.parse(fsReadFileSync(UNIT_INDEX_PATH, 'utf8'))
+  } catch {
+    // 索引缺失 / 损坏：不抛错。缺了它就是少一个增强字段，核心判据不依赖它。
+    __unitIndex = null
+  }
+  return __unitIndex
+}
 
 /**
  * 《帝国时代 IV》的用户数据目录 —— **必须按当前用户推算，不能写死**。
@@ -838,6 +886,72 @@ export function parseState(text, opts = {}) {
     pl.combatHp = Math.max(0, (pl.armyHp || 0) - nonCombatHp)
     pl.supportUnits = nonCombatCount
     pl.supportHp = nonCombatHp
+
+    // ---- 用真实数值增强 comp（数据源 https://data.aoe4world.com/）----
+    //
+    // 给每个兵补上 hp / 造价 / 拆楼 DPS / 关键 classes，并汇总出这一家的
+    // 【拆楼 DPS】。这个数字是「还要多少拍才能拆完」的唯一可靠输入。
+    //
+    // ⚠️ 为什么非要它：2026-12-03 的实测里，一支 36 人的军队有 19 个弓兵，
+    //    而弓兵对建筑伤害是 0 —— 算下来拆楼 DPS 只有 61，45000 血的村庄要 147 拍。
+    //    只看「36 打 7」，会得出「马上就赢了」的错误结论。
+    //
+    // 拆楼只有两条路：
+    //   ① 火把：所有近战固定 10 dmg / 2.125s ≈ 4.7 DPS（贵的和便宜的一样快）
+    //   ② siege 类武器：投石车 200/5.125 ≈ 39 DPS（200 费），Culverin 40/3.625 ≈ 11 DPS（875 费）
+    // 弓兵两样都没有。
+    const idxRoot = getUnitIndex()
+    const idxUnits = idxRoot && idxRoot.units ? idxRoot.units : null
+    if (idxUnits) {
+      const torchPeriod = Number(idxRoot.__torchPeriod__) || 2.125
+      let torchDps = 0
+      let siegeDps = 0
+      let torchUnits = 0
+      let siegeUnits = 0
+      let noTorchUnits = 0
+      let totalCost = 0
+      let knownHp = 0
+      let unknownUnits = 0
+      for (const c of pl.composition || []) {
+        if (!c || !c.blueprint) continue
+        const n = Number(c.count) || 0
+        const e = idxUnits[c.blueprint]
+        if (!e) {
+          unknownUnits += n
+          continue
+        }
+        c.hp = e.hp != null ? e.hp : null
+        c.cost = e.c != null ? e.c : null
+        c.classes = e.cl || null
+        c.age = e.a != null ? e.a : null
+        // 火把：近战才有
+        const tdps = e.t ? e.t / torchPeriod : 0
+        // siege 武器：投石车/攻城炮才有（sg = { d: 伤害, s: 攻速 }）
+        const sdps = e.sg && e.sg.s ? e.sg.d / e.sg.s : 0
+        c.torchDps = tdps ? +tdps.toFixed(2) : 0
+        c.siegeDps = sdps ? +sdps.toFixed(2) : 0
+        c.demolitionDps = +(tdps + sdps).toFixed(2)
+        if (tdps > 0) { torchDps += tdps * n; torchUnits += n }
+        if (sdps > 0) { siegeDps += sdps * n; siegeUnits += n }
+        if (tdps === 0 && sdps === 0 && !NONCOMBAT_RE.test(c.blueprint)) noTorchUnits += n
+        if (e.c) totalCost += e.c * n
+        if (e.hp) knownHp += e.hp * n
+      }
+      const totalDps = torchDps + siegeDps
+      pl.demolition = {
+        dps: +totalDps.toFixed(1),           // 这一家对建筑的总伤害/秒
+        torchDps: +torchDps.toFixed(1),
+        siegeDps: +siegeDps.toFixed(1),
+        torchUnits,                          // 有火把的兵（近战）
+        siegeUnits,                          // 有 siege 武器的兵
+        noTorchUnits,                        // ★ 一个建筑都拆不了的兵（弓兵为主）
+        perTick: +(totalDps * 5).toFixed(0), // 1 拍 = 5 秒
+        unitCost: totalCost,
+        knownHp,                             // 和 mod 的 armyHp 对账用（实测分毫不差）
+        unknownUnits,                        // 索引里没有的蓝图数：有它就说明上面的和是不全的
+        source: UNIT_DATA_URL,
+      }
+    }
   }
 
   out.alerts = out.raw.alerts && out.raw.alerts !== 'none' ? out.raw.alerts.split(',') : []
@@ -1073,6 +1187,40 @@ export function parseState(text, opts = {}) {
   out.gather = (out.raw.gather || '').split(/\s{2,}/)[0]
   out.ours = out.players.find((p) => p.relation === 'ours') || null
   out.enemy = out.players.find((p) => p.relation === 'enemy') || null
+
+  // ---- 我方拆楼能力（数据源 https://data.aoe4world.com/）----
+  //
+  // 「还要多少拍才能拆完」这个问题，以前只能靠肉眼看建筑在不在掉。
+  // 现在能直接算：demolition.perTick × 剩余拍数 ≥ 敌方建筑总血量。
+  //
+  //   enemyBuildingsHp  = Σ(敌方各玩家 bld 数) × 按类型估的血量
+  //   ticksToFinish     = enemyBuildingsHp ÷ perTick
+  //
+  // ⚠️ 建筑血量按【平均值 1000】估 —— 真值随类型差 5 倍
+  //    （house 750 / farm 300 / barracks 1500 / TC 2500 / 首都 TC 7000）。
+  //    所以这个数只用来判断【数量级】：<30 拍 = 快了，>100 拍 = 别等。
+  //    要精确的话，用 knowledge/units-mp.json 里的 buildings 表逐栋算。
+  const AVG_BUILDING_HP = 1000
+  const oursD = out.ours && out.ours.demolition ? out.ours.demolition : null
+  if (oursD && oursD.perTick > 0) {
+    let enemyBld = 0
+    for (const p of out.players) {
+      if (p.relation === 'ours' || p.relation === 'ally') continue
+      enemyBld += Number(p.buildings) || 0
+    }
+    out.demolitionOutlook = {
+      ourPerTickDamage: oursD.perTick,
+      enemyBuildings: enemyBld,
+      enemyBuildingsHpEstimate: enemyBld * AVG_BUILDING_HP,
+      ticksToFinish: enemyBld > 0
+        ? Math.ceil((enemyBld * AVG_BUILDING_HP) / oursD.perTick)
+        : 0,
+      hpEstimateNote: `敌方建筑血量按均 ${AVG_BUILDING_HP} 估（真值 house 750 / barracks 1500 / TC 2500 / 首都 7000）`,
+      // 这 21 个兵一个建筑都拆不了 —— 弓兵占多数时的典型形态
+      deadWeight: oursD.noTorchUnits,
+      source: UNIT_DATA_URL,
+    }
+  }
 
   // ---- 是不是弑君局 ----
   //

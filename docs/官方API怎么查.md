@@ -13,7 +13,7 @@
 ## 一、它在哪
 
 ```
-E:\SteamLibrary\steamapps\common\Age of Empires IV\scardocs\
+<game-dir>\scardocs\
 ├── api\Essence_ScarFunctions.api     301 KB   2033 行    ← 主索引，一行一个函数
 ├── api\Essence_Constants.api          17 KB               ← 常量/枚举
 └── html\
@@ -23,7 +23,7 @@ E:\SteamLibrary\steamapps\common\Age of Empires IV\scardocs\
     └── treeview\treecode_nojs.htm   492 KB               ← 分类树
 ```
 
-**游戏安装目录可能不同**（本机在 `E:\SteamLibrary\steamapps\common\...`），
+**游戏安装目录可能不同**（本机在 E: 盘的 Steam 库里），
 但 `scardocs\` 一定在游戏的**根目录**下。
 
 **⚠️ 它随游戏版本更新。** 引用时写清版本（`state.txt` 的 `modver=` 不能代替它，

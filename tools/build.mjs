@@ -4,7 +4,7 @@
  *
  * 原流程是三步手工 PowerShell，每一步都有「看起来成功」的失败模式：
  *
- *   1) 剥非 ASCII   C:\aoe4ai\aiassistant.scar → <工程>\assets\scar\<name>.scar
+ *   1) 剥非 ASCII   <mod-repo>\aiassistant.scar → <工程>\assets\scar\<name>.scar
  *                  游戏编辑器不接受 ≥0x80 的字节；中文只能待在注释里
  *   2) 构建         以【游戏目录】为 cwd 跑 EssenceEditor.exe（eng_009：必须用
  *                  cmd /c 阻塞调用；PowerShell 的 & 会 0.03 秒返回、日志截断、
@@ -22,7 +22,7 @@
  *
  * 用法：
  *   node tools/build.mjs                     默认 profile=solo：只构建
- *   node tools/build.mjs --profile solo      单人版（源码 C:\aoe4ai\aiassistant.scar，工程 test1）
+ *   node tools/build.mjs --profile solo      单人版（源码 <mod-repo>\aiassistant.scar，工程 test1）
  *   node tools/build.mjs --profile mp        多人版（源码 mod\aiassistant.scar，工程 feiyu-mp）
  *   node tools/build.mjs --install           构建后装进 mods\extension\local\<key>\
  *   node tools/build.mjs --check             只检查前置条件（只读；有失败 → exit 1）
@@ -32,7 +32,7 @@
  * 环境变量（换机器/换 Steam 库时用，不用改代码）：
  *   FEIYU_GAME_DIR    游戏根目录（含 EssenceEditor.exe）
  *   FEIYU_MODS_DIR    本地模组目录（mods\extension\local）
- *   FEIYU_LOG_DIR     burn 日志目录（默认 C:\aoe4ai\logs）
+ *   FEIYU_LOG_DIR     burn 日志目录（默认 <mod-repo>\logs）
  *   FEIYU_SOURCE      覆盖源码 .scar
  *   FEIYU_PROJECT     覆盖工程目录
  *

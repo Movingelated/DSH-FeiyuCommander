@@ -699,6 +699,19 @@ function sampleArmyTrend(armyByPlayer, players, tick, nowMs) {
  * @param {string} text state.txt 正文
  * @param {object} [opts] 自测用：`{ now }` 覆盖墙钟（毫秒），免得测试里只能靠 sleep 造间隔。
  */
+/**
+ * 老模组没有 `modline=` 行时，只能靠版本号区间猜是哪条产线。
+ *
+ * 2026-12-04 起两条线的版本号分段：**多人版 1~999，单人版 1000 起**。
+ * 这是约定，不是事实 —— 事实由模组自己写的 `modline=` 给出（见 parseState）。
+ * 所以这里只是**兜底猜测**，调用方应当优先用 `modline`。
+ */
+const modverLike = (v) => {
+  const n = Number(String(v ?? '').trim())
+  if (!Number.isFinite(n)) return null
+  return n >= 1000 ? 'solo' : 'mp'
+}
+
 export function parseState(text, opts = {}) {
   const nowMs = Number.isFinite(opts?.now) ? Number(opts.now) : Date.now()
   const out = { raw: {}, players: [] }
@@ -977,6 +990,27 @@ export function parseState(text, opts = {}) {
     (k) => !Object.prototype.hasOwnProperty.call(out.raw, k),
   )
   out.complete = out.completeMissing.length === 0
+
+  // ---- 这条产线是哪一边：solo 还是 mp（模组自己在 12-04 之后会写 modline=）----
+  //
+  // 和这三个概念严格区分：
+  //   modline = 这份代码**按哪个 profile 编译的**（编译期常量 AI_PROFILE）
+  //   sync=   = 这一局**单机还是多人**（运行时）
+  //   aip=    = 这个 AI **是不是本机托管**
+  //
+  // 三者互不代替。老模组不写 modline → null（不是 "mp"，也不是 "solo"）。
+  // 版本号从 2026-12-04 起分段了（多人版 1~999、单人版 1000 起），但那是约定；
+  // 这一行是**事实**。两者对不上时以这一行为准。
+  const modlineRaw = String((out.raw && out.raw.modline) || '').trim().toLowerCase()
+  out.modline = modlineRaw === '' ? null : modlineRaw
+  // 版本号区间推算**永远算**，不是只在 modline 缺失时算 —— 否则下面的一致性检查
+  // 就是个永远不触发的死分支（第一版就是这样写错的，实测才看出来）。
+  out.modlineGuess = modverLike(out.raw && out.raw.modver)
+  if (out.modline !== null && out.modlineGuess !== null && out.modline !== out.modlineGuess) {
+    out.modlineMismatch =
+      `modline=${out.modline} 与版本号区间推出的 ${out.modlineGuess} 对不上 —— ` +
+      `以 modline 为准（它是构建自己写的，版本区间只是约定）。`
+  }
   // ---- 本机能不能真正指挥这个 AI ----
   //
   // 模组报 `aip=ok` / `aip=NOT-LOCAL` / `aip=unknown` / `aip=n/a`。
